@@ -207,12 +207,11 @@ func TestServer_IsDev(t *testing.T) {
 	}
 }
 
-func TestServer_ParseTransportContext(t *testing.T) {
-	t.Run("ParsesToken", func(t *testing.T) {
+func TestServer_ParseToken(t *testing.T) {
+	t.Run("ParsesTokenAndScopes", func(t *testing.T) {
 		srv := newTestServer(t, true)
-		ctx, status := srv.parseTransportContext(TransportContext{
-			AccessToken: "Bearer " + validTestJWT,
-		})
+		ctx := HandlerContext{authzEnabled: true}
+		status := srv.parseToken(&ctx, "Bearer "+validTestJWT)
 
 		if status.Code != StatusCodeOk {
 			t.Fatalf("expected OK status, got %v", status)
@@ -250,8 +249,7 @@ func TestServer_ParseTransportContext(t *testing.T) {
 	t.Run("NilValidator", func(t *testing.T) {
 		srv := newTestServer(t, true)
 		srv.jwtValidator = nil // simulate a nil validator
-		ctx := validTestTransportContext(map[string][]string{})
-		_, status := srv.parseTransportContext(ctx)
+		status := srv.parseToken(&HandlerContext{}, validTestTransportContext(nil).AccessToken)
 		if status.Code != StatusCodeUnauthenticated {
 			t.Fatalf("expected UNAUTHENTICATED status, got %v", status)
 		}
@@ -270,12 +268,17 @@ func TestServer_ParseTransportContext(t *testing.T) {
 
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				ctx, status := srv.parseTransportContext(TransportContext{AccessToken: tt.accessToken})
+				metadata := map[string][]string{"k": {"v"}}
+				ctx := HandlerContext{Metadata: metadata, authzEnabled: true}
+				status := srv.parseToken(&ctx, tt.accessToken)
 				if status.Code != StatusCodeUnauthenticated {
 					t.Fatalf("expected UNAUTHENTICATED, got %v", status)
 				}
-				if ctx.Token != nil {
-					t.Fatalf("expected no token on parse failure, got %v", ctx.Token)
+				if ctx.Token != nil || ctx.readScopes != nil || ctx.writeScopes != nil {
+					t.Fatalf("expected no token or scopes on parse failure, got %+v", ctx)
+				}
+				if len(ctx.Metadata) != 1 || !ctx.authzEnabled {
+					t.Fatalf("expected handler context to be unchanged on parse failure, got %+v", ctx)
 				}
 			})
 		}
