@@ -34,6 +34,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -928,20 +929,40 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 		return conn
 	}
 
-	// assertUnchanged fails if the connection no longer has its original expiry and token.
+	// scopesOf returns the connection's read and write scope names, sorted.
+	getTokenAndScopes := func(cq *connectionQueue, conn *Connection) (token *jwt.Token, read, write []string) {
+		cq.mu.Lock()
+		defer cq.mu.Unlock()
+
+		for scope := range conn.HandlerContext.readScopes {
+			read = append(read, scope)
+		}
+		for scope := range conn.HandlerContext.writeScopes {
+			write = append(write, scope)
+		}
+		slices.Sort(read)
+		slices.Sort(write)
+
+		return conn.HandlerContext.Token, read, write
+	}
+
+	// assertUnchanged fails if the connection no longer has its original expiry, token and scopes.
 	assertUnchanged := func(t *testing.T, cq *connectionQueue, conn *Connection, wantExpiry time.Time) {
 		t.Helper()
 
 		cq.mu.Lock()
 		expiry := conn.expiry
-		hc := conn.HandlerContext
 		cq.mu.Unlock()
+		token, read, write := getTokenAndScopes(cq, conn)
 
 		if !expiry.Equal(wantExpiry) {
 			t.Errorf("expiry = %v, want unchanged %v", expiry, wantExpiry)
 		}
-		if hc.Token != oldToken {
+		if token != oldToken {
 			t.Error("token should be unchanged")
+		}
+		if !slices.Equal(read, []string{"old:r"}) || !slices.Equal(write, []string{"old:w"}) {
+			t.Errorf("scopes should be unchanged, got read=%v write=%v", read, write)
 		}
 	}
 
@@ -970,6 +991,17 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 
 			if !expiry.Equal(newExpiry) {
 				t.Errorf("connection %d expiry = %v, want %v", i, expiry, newExpiry)
+			}
+
+			token, read, write := getTokenAndScopes(cq, conn)
+			if token != newToken {
+				t.Errorf("connection %d token was not replaced", i)
+			}
+			if !slices.Equal(read, []string{"new:r"}) {
+				t.Errorf("connection %d read scopes = %v, want only the new token's [new:r]", i, read)
+			}
+			if !slices.Equal(write, []string{"new:w"}) {
+				t.Errorf("connection %d write scopes = %v, want only the new token's [new:w]", i, write)
 			}
 		}
 		assertUnchanged(t, cq, other, otherExpiry)

@@ -437,7 +437,7 @@ func (t *Transport) sendSSEEvent(w http.ResponseWriter, flusher http.Flusher, up
 // connection down, or the connection's token expires. Token expiry sends a
 // final SSE error event and then returns. A token whose effective expiry
 // has already passed is rejected at registration. A stream can outlive its token
-// if the client calls GET /st2138-api/v1/connect with a new token before the old one
+// if the client calls GET /st2138-api/v1/access with a new token before the old one
 // expires.
 func (t *Transport) handleConnect(w http.ResponseWriter, r *http.Request) {
 	// Check if the request method is GET
@@ -636,7 +636,7 @@ func (t *Transport) handleAccess(w http.ResponseWriter, r *http.Request) {
 
 type refreshTokenResponse struct {
 	Connected bool   `json:"connected"`
-	Expiry    uint64 `json:"expiry"`
+	Exp       uint64 `json:"exp"`
 }
 
 func (t *Transport) handleRefreshToken(w http.ResponseWriter, r *http.Request) {
@@ -652,7 +652,7 @@ func (t *Transport) handleRefreshToken(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	if err := json.NewEncoder(w).Encode(refreshTokenResponse{Connected: result.Connected, Expiry: result.Expiry}); err != nil {
+	if err := json.NewEncoder(w).Encode(refreshTokenResponse{Connected: result.Connected, Exp: result.Expiry}); err != nil {
 		t.log.Error("failed to write refresh token response", "error", err)
 	}
 }
