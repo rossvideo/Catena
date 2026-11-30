@@ -202,8 +202,11 @@ An access token may live for minutes but an SSE stream does not. `GET /st2138-ap
 
 - The new token goes in the `Authorization` header, like on every other request. It is validated the same way. A missing or invalid token returns 401. A token with no read scope returns 403. Nothing about the previous token is sent.
 - `reason` is an optional query parameter and an SDK extension: `Access.yaml` defines no request parameters for this operation. The server logs it, together with how many connections matched, but never logs the token or its claims.
-- The server finds the connections to extend from the new token alone: the `sid` claim if present, otherwise `sub` plus the client id (`azp`, or `client_id` where `azp` is absent). The two forms never match each other. This is fixed and not configurable.
+- The server finds the connections to extend from the new token alone: the `sid` claim if present, otherwise `sub` plus the client id (`azp`, or `client_id` where `azp` is absent).
 - Every live connection with that identity has its expiry moved to the new token's expiry (`exp` plus the validator leeway), even if that is earlier than before, and its scopes are replaced by the new token's, whether they narrow or widen. Connections of any other identity are untouched. Closing and already-expired connections are never extended.
+- `connected: false` means this identity has no live connection. The client treats its streams as dead and reconnects. It is a successful response, not an error.
+- `connected: true` and `exp: 0` means the connection has no expiry. Stop refreshing. That is what authorization-disabled servers always return, and they do it without validating a token. Returning `connected: false` there would make a compliant client reconnect forever.
+- The `exp` in the response is the new token's raw `exp` claim. The time the server actually stores is that claim plus the validator leeway.
 
 Why owner is required for registration:
 
