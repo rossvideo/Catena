@@ -2323,7 +2323,7 @@ func TestTransport_RefreshToken(t *testing.T) {
 			t.Error("expected connected true")
 		}
 		if resp.GetExp() != 12345 {
-			t.Errorf("expected exp 1893456000, got %d", resp.GetExp())
+			t.Errorf("expected exp 12345, got %d", resp.GetExp())
 		}
 	})
 
@@ -2336,6 +2336,160 @@ func TestTransport_RefreshToken(t *testing.T) {
 
 		if resp != nil {
 			t.Errorf("expected nil response on error, got %v", resp)
+		}
+	})
+
+	t.Run("extends stream while unrefreshed stream expires", func(t *testing.T) {
+		ctx := context.Background()
+
+		lis := bufconn.Listen(bufSize)
+		opts := testOptions(1234)
+		opts.DisableHealth = true
+		transport := NewTransport(opts)
+
+		// Create a server with authorization enabled
+		server, err := catena.NewServer(catena.ServerOptions{
+			AuthzEnabled: true,
+			JwtOptions: catena.JwtValidationOptions{
+				InsecureSkipSignatureValidation: true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewServer: %v", err)
+		}
+
+		runtime, ok := server.(catena.ServerRuntime)
+		if !ok {
+			t.Fatal("server does not implement ServerRuntime")
+		}
+		transport.runtime = runtime
+		t.Cleanup(func() { server.Shutdown(context.Background()) })
+
+		// Start the server
+		go func() {
+			if err := transport.grpcServer.Serve(lis); err != nil {
+				t.Logf("server stopped: %v", err)
+			}
+		}()
+		t.Cleanup(func() {
+			transport.grpcServer.Stop()
+			lis.Close()
+		})
+		time.Sleep(10 * time.Millisecond)
+
+		client, clientCleanup := setupGRPCClient(t, ctx, lis)
+		t.Cleanup(clientCleanup)
+
+		// The JWT library truncates exp to whole seconds by default, which would
+		// make a 100ms expiry round to already expired. Keep millisecond precision
+		// for this subtest only.
+		prevPrecision := jwt.TimePrecision
+		jwt.TimePrecision = time.Millisecond
+		t.Cleanup(func() { jwt.TimePrecision = prevPrecision })
+
+		// Both streams share the same short expiry
+		origExp := time.Now().Add(100 * time.Millisecond)
+		tokenString := func(sid string, exp time.Time) string {
+			token := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
+				"sid":   sid,
+				"scope": st2138.ScopeMon,
+				"exp":   float64(exp.UnixNano()) / float64(time.Second), // fractional seconds allow a 100ms expiry
+			})
+			signed, err := token.SignedString(jwt.UnsafeAllowNoneSignatureType)
+			if err != nil {
+				t.Fatalf("sign token: %v", err)
+			}
+			return signed
+		}
+
+		type streamEvents struct {
+			updates chan *protos.PushUpdates
+			errCh   chan error
+		}
+		openStream := func(sid string) *streamEvents {
+			streamCtx, cancel := context.WithCancel(metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", tokenString(sid, origExp))))
+			t.Cleanup(cancel)
+			stream, err := makeConnectRequest(t, client, streamCtx)
+			assertNoError(t, err)
+
+			events := &streamEvents{updates: make(chan *protos.PushUpdates, 16), errCh: make(chan error, 1)}
+			go func() {
+				for {
+					msg, recvErr := stream.Recv()
+					if recvErr != nil {
+						events.errCh <- recvErr
+						return
+					}
+					events.updates <- msg
+				}
+			}()
+			return events
+		}
+
+		streamA := openStream("sid-a")
+		streamB := openStream("sid-b")
+
+		// Let both Connect calls register before refreshing.
+		registerDeadline := time.Now().Add(2 * time.Second)
+		for server.ConnectionCount() < 2 {
+			if time.Now().After(registerDeadline) {
+				t.Fatalf("streams did not register: %d connected", server.ConnectionCount())
+			}
+			time.Sleep(time.Millisecond)
+		}
+
+		newExp := time.Now().Add(time.Hour)
+		refreshCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", tokenString("sid-a", newExp)))
+		resp, err := client.RefreshToken(refreshCtx, &protos.RefreshTokenPayload{Reason: "extend stream A"})
+		assertNoError(t, err)
+		if !resp.GetConnected() {
+			t.Error("expected connected true")
+		}
+		if resp.GetExp() != uint64(newExp.Unix()) {
+			t.Errorf("expected exp %d, got %d", newExp.Unix(), resp.GetExp())
+		}
+
+		// Stream B is never refreshed
+		select {
+		case recvErr := <-streamB.errCh:
+			st, ok := status.FromError(recvErr)
+			if !ok {
+				t.Fatalf("expected gRPC status error, got %v", recvErr)
+			}
+			if st.Code() != codes.Unauthenticated {
+				t.Errorf("expected Unauthenticated code, got %v", st.Code())
+			}
+			if st.Message() != "JWS token expired" {
+				t.Errorf("expected message %q, got %q", "JWS token expired", st.Message())
+			}
+		case <-time.After(6 * time.Second):
+			t.Fatal("timed out waiting for stream B to expire")
+		}
+
+		// Stream A got refreshed; the clock is already past its original expiry.
+		select {
+		case recvErr := <-streamA.errCh:
+			t.Fatalf("stream A ended after its original token expired: %v", recvErr)
+		default:
+		}
+
+		const oid = "refresh/after-expiry"
+		server.BroadcastUpdate(0, oid, int32(42), st2138.ScopeMon)
+
+		deadline := time.After(2 * time.Second)
+		for {
+			select {
+			case msg := <-streamA.updates:
+				if msg.GetValue().GetOid() != oid {
+					continue
+				}
+				assertInt32Value(t, assertPushUpdateValue(t, msg, 0, oid), 42)
+				return
+			case recvErr := <-streamA.errCh:
+				t.Fatalf("stream A ended before receiving the broadcast: %v", recvErr)
+			case <-deadline:
+				t.Fatal("timed out waiting for stream A to receive the broadcast")
+			}
 		}
 	})
 }

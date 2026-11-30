@@ -1858,6 +1858,32 @@ func TestTransport_HandleAccess(t *testing.T) {
 	})
 }
 
+// sseBroadcastWriter extends sseStartedWriter with a signal that fires once the
+// response body contains needle. The check runs inside Flush, which the handler
+// goroutine calls right after each write, so the recorder is never read from
+// another goroutine while the handler is still writing to it.
+type sseBroadcastWriter struct {
+	*sseStartedWriter
+	needle    string
+	delivered chan struct{}
+	once      sync.Once
+}
+
+func newSSEBroadcastWriter(needle string) *sseBroadcastWriter {
+	return &sseBroadcastWriter{
+		sseStartedWriter: &sseStartedWriter{ResponseRecorder: httptest.NewRecorder(), started: make(chan struct{})},
+		needle:           needle,
+		delivered:        make(chan struct{}),
+	}
+}
+
+func (w *sseBroadcastWriter) Flush() {
+	w.sseStartedWriter.Flush()
+	if strings.Contains(w.Body.String(), w.needle) {
+		w.once.Do(func() { close(w.delivered) })
+	}
+}
+
 func TestTransport_HandleRefreshToken(t *testing.T) {
 	const path = "/st2138-api/v1/access"
 
@@ -1885,8 +1911,8 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 		if body["connected"] != true {
 			t.Errorf("expected connected=true, got %v", body["connected"])
 		}
-		if body["expiry"] != float64(12345) {
-			t.Errorf("expected expiry=12345, got %v", body["expiry"])
+		if body["exp"] != float64(12345) {
+			t.Errorf("expected exp=12345, got %v", body["exp"])
 		}
 	})
 
@@ -1906,8 +1932,8 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 		if body["connected"] != false {
 			t.Errorf("expected connected=false, got %v", body["connected"])
 		}
-		if body["expiry"] != float64(0) {
-			t.Errorf("expected expiry=0, got %v", body["expiry"])
+		if body["exp"] != float64(0) {
+			t.Errorf("expected exp=0, got %v", body["exp"])
 		}
 	})
 
@@ -1941,6 +1967,141 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 		assertStatus(t, rec, http.StatusOK)
 		if rec.Body.Len() != 0 {
 			t.Errorf("expected empty body after write failure, got %q", rec.Body.String())
+		}
+	})
+
+	// Runs the real server behind the REST transport. Two SSE streams share a
+	// short-lived token; only stream A is refreshed, through the real access route
+	// so the mux and handleAccess are exercised. Stream B must end with a
+	// token-expired error while stream A survives past the original expiry and
+	// still receives broadcasts.
+	t.Run("extends stream while unrefreshed stream expires", func(t *testing.T) {
+		transport := NewTransport(config.RestOptions{Port: 8080})
+
+		built, err := catena.NewServer(catena.ServerOptions{
+			AuthzEnabled: true,
+			IsDev:        true,
+			JwtOptions: catena.JwtValidationOptions{
+				InsecureSkipSignatureValidation: true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewServer: %v", err)
+		}
+		runtime, ok := built.(catena.ServerRuntime)
+		if !ok {
+			t.Fatal("server does not implement ServerRuntime")
+		}
+		transport.runtime = runtime
+		t.Cleanup(func() { built.Shutdown(context.Background()) })
+
+		prevPrecision := jwt.TimePrecision
+		jwt.TimePrecision = time.Millisecond
+		t.Cleanup(func() { jwt.TimePrecision = prevPrecision })
+
+		tokenString := func(sid string, exp time.Time) string {
+			token := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
+				"sid":   sid,
+				"scope": st2138.ScopeMon,
+				"exp":   float64(exp.UnixNano()) / float64(time.Second), // fractional seconds allow a sub-second expiry
+			})
+			signed, err := token.SignedString(jwt.UnsafeAllowNoneSignatureType)
+			if err != nil {
+				t.Fatalf("sign token: %v", err)
+			}
+			return signed
+		}
+
+		const oid = "refresh/after-expiry"
+		origExp := time.Now().Add(100 * time.Millisecond)
+
+		type stream struct {
+			rec    *sseBroadcastWriter
+			cancel context.CancelFunc
+			done   chan struct{}
+		}
+		openStream := func(sid string) *stream {
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			s := &stream{rec: newSSEBroadcastWriter(oid), cancel: cancel, done: make(chan struct{})}
+			req := httptest.NewRequest(http.MethodGet, "/st2138-api/v1/connect", nil).WithContext(ctx)
+			req.Header.Set("Authorization", tokenString(sid, origExp))
+			go func() {
+				transport.handleConnect(s.rec, req)
+				close(s.done)
+			}()
+			select {
+			case <-s.rec.started:
+			case <-s.done:
+				t.Fatalf("stream %s rejected before the SSE stream opened: status=%d body=%q", sid, s.rec.Code, s.rec.Body.String())
+			case <-time.After(5 * time.Second):
+				t.Fatalf("timed out waiting for stream %s to open", sid)
+			}
+			return s
+		}
+
+		streamA := openStream("sid-a")
+		streamB := openStream("sid-b")
+
+		newExp := time.Now().Add(time.Hour)
+		rec := makeRequestWithHeaders(t, transport, http.MethodGet, "/st2138-api/v1/access?reason=extend+stream+A", "", map[string]string{
+			"Authorization": tokenString("sid-a", newExp),
+		})
+		assertStatus(t, rec, http.StatusOK)
+		body := parseJSONBody(t, rec)
+		if body["connected"] != true {
+			t.Errorf("expected connected=true, got %v", body["connected"])
+		}
+		if body["exp"] != float64(newExp.Unix()) {
+			t.Errorf("expected exp=%d, got %v", newExp.Unix(), body["exp"])
+		}
+
+		// Stream B is never refreshed, so it must end with a token-expired error.
+		select {
+		case <-streamB.done:
+		case <-time.After(6 * time.Second):
+			t.Fatal("timed out waiting for stream B to expire")
+		}
+		bodyB := streamB.rec.Body.String()
+		if !strings.Contains(bodyB, "event: error\n") {
+			t.Errorf("expected stream B to end with an SSE error event, got %q", bodyB)
+		}
+		if !strings.Contains(bodyB, "JWS token expired") {
+			t.Errorf("expected stream B token-expired message, got %q", bodyB)
+		}
+
+		// Stream B has expired, so the clock is past the original expiry. Stream A
+		// must still be running.
+		select {
+		case <-streamA.done:
+			t.Fatalf("stream A ended after its original token expired: %q", streamA.rec.Body.String())
+		default:
+		}
+
+		built.BroadcastUpdate(0, oid, int32(42), st2138.ScopeMon)
+
+		select {
+		case <-streamA.rec.delivered:
+		case <-streamA.done:
+			t.Fatal("stream A ended before receiving the broadcast")
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for stream A to receive the broadcast")
+		}
+
+		// Reading the recorder while the handler is writing to it is a data race, so
+		// disconnect the client and wait for the handler to return first.
+		streamA.cancel()
+		select {
+		case <-streamA.done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("stream A did not return after the client disconnected")
+		}
+		bodyA := streamA.rec.Body.String()
+		if !strings.Contains(bodyA, oid) {
+			t.Errorf("expected stream A body to contain the broadcast %q, got %q", oid, bodyA)
+		}
+		if strings.Contains(bodyA, "event: error") {
+			t.Errorf("expected stream A to have no error event, got %q", bodyA)
 		}
 	})
 }
