@@ -103,11 +103,11 @@ Implemented against shared runtime handlers:
 - `AddLanguage`
 - `LanguagePackRequest`
 - `ListLanguages`
+- `RefreshToken`
 
 Currently unimplemented (returns `Unimplemented`):
 
 - `UpdateSubscriptions`
-- `RefreshToken`
 - `RevokeAccess`
 
 ## Handler Mapping
@@ -165,6 +165,17 @@ Connection lifecycle details:
 - The transport ends the stream when `connection.Done` is closed, and calls `DeregisterConnection(connID)` when it does. `Done` closes for server shutdown and for token expiry.
 - On token expiry the RPC finishes with `UNAUTHENTICATED` `/ "JWS token expired"`.
 - A token whose effective expiry (`exp` plus the validator leeway) has already passed is rejected. With authorization disabled, Connect has no token expiry.
+- A client keeps a stream open past its token's expiry by calling `RefreshToken` with a new token before the old one expires. The stream itself is never reopened.
+- With authorization enabled, `Connect` records the connection's identity from the registering token (the `sid` claim, or else `sub` and `azp`/`client_id`). A token that carries neither is rejected.
+
+## Refreshing a Token (`RefreshToken`)
+
+An access token may live for minutes but a `Connect` stream does not. A client calls `RefreshToken` with a new token to extend its live streams without reconnecting.
+
+- The new token goes in the `authorization` metadata, like on every other RPC. It is validated the same way, and a missing or invalid token fails with `UNAUTHENTICATED`. The caller needs at least one read scope, otherwise the call fails with `PERMISSION_DENIED`. Nothing about the previous token is sent.
+- The request carries an optional human-readable `reason`. The server logs it, together with how many connections matched, but never logs the token or its claims.
+- The server finds the connections to extend from the new token alone: the `sid` claim if present, otherwise `sub` plus the client id (`azp`, or `client_id` where `azp` is absent). The two forms never match each other. This is fixed and not configurable.
+- Every live connection with that identity has its expiry moved to the new token's expiry (`exp` plus the validator leeway), even if that is earlier than before, and its scopes are replaced by the new token's, whether they narrow or widen. Connections of any other identity are untouched. Closing and already-expired connections are never extended.
 
 Why owner is required:
 
