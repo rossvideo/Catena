@@ -1070,6 +1070,47 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 		cq.deregisterConnection(longLivedConnection.ID)
 	})
 
+	t.Run("notifyUpdate skips a closing connection that is still registered", func(t *testing.T) {
+		cq := newConnectionQueueWithOptions(0, nil, withExpirySweepInterval(0)).(*connectionQueue)
+		t.Cleanup(func() { stopConnectionQueue(cq) })
+		owner := &stubTransport{tb: t}
+
+		// The connection has no expiry, so only its closing state can exclude it.
+		closing, res := cq.registerOwnedConnection(owner, HandlerContext{}, nil)
+		if res.Code != StatusCodeOk {
+			t.Fatalf("register closing connection: %v", res)
+		}
+		open, res := cq.registerOwnedConnection(owner, HandlerContext{}, nil)
+		if res.Code != StatusCodeOk {
+			t.Fatalf("register open connection: %v", res)
+		}
+
+		// shutdownConnection closes Done, then blocks until the connection deregisters,
+		// so the connection stays in the queue while closing.
+		shutdownDone := make(chan struct{})
+		go func() {
+			defer close(shutdownDone)
+			cq.shutdownConnection(context.Background(), closing)
+		}()
+		<-closing.Done
+
+		cq.notifyUpdate(&protos.PushUpdates{
+			Slot: 0,
+			Kind: &protos.PushUpdates_Value{Value: &protos.PushUpdates_PushValue{Oid: "p"}},
+		}, "")
+
+		if len(closing.Updates) != 0 {
+			t.Error("closing connection received an update")
+		}
+		if len(open.Updates) != 1 {
+			t.Errorf("open connection has %d updates, want 1", len(open.Updates))
+		}
+
+		cq.deregisterConnection(closing.ID)
+		<-shutdownDone
+		cq.deregisterConnection(open.ID)
+	})
+
 	t.Run("skips connections while the queue is shutting down", func(t *testing.T) {
 		clock := newManualClock(time.Date(2026, time.November, 11, 12, 0, 0, 0, time.UTC))
 		cq := newConnectionQueueWithOptions(0, nil,

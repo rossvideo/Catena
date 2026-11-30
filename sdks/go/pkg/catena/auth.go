@@ -329,8 +329,13 @@ func classifyDiscoveryError(ctx context.Context, err error) error {
 	return backoff.Permanent(doErr)
 }
 
-// getTokenExpiry returns the token's effective expiry. This also takes into
-// account the leeway option. On account of an error a zero time is returned
+// getTokenExpiry returns the time at which the token stops being accepted.
+//
+// The returned time is the token's "exp" claim plus any configured Leeway, so
+// callers should compare it directly to the current time: the token is expired
+// once now is at or after the returned time. A zero time is returned, with a nil
+// error, when the token has no "exp" claim. A non-nil error is returned (with a
+// zero time) when the token or its claims are missing, or "exp" is malformed.
 func (v *jwtValidator) getTokenExpiry(token *jwt.Token) (time.Time, error) {
 	if token == nil || token.Claims == nil {
 		return time.Time{}, fmt.Errorf("token or claims are required")
