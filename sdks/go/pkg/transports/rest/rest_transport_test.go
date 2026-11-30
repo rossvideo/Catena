@@ -1810,6 +1810,141 @@ func TestTransport_GetPopulatedSlots_RuntimeError(t *testing.T) {
 	}
 }
 
+func TestTransport_HandleAccess(t *testing.T) {
+	const path = "/st2138-api/v1/access"
+
+	t.Run("GET routes to refresh token", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		called := false
+		runtime.RefreshTokenFn = func(catena.TransportContext, string) (catena.RefreshTokenResult, catena.StatusResult) {
+			called = true
+			return catena.RefreshTokenResult{Connected: true, Expiry: 42}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		}
+
+		rec := makeRequest(t, transport, http.MethodGet, path, "")
+
+		if !called {
+			t.Fatal("expected RefreshToken to be called for GET")
+		}
+		assertStatus(t, rec, http.StatusOK)
+	})
+
+	t.Run("POST returns not implemented", func(t *testing.T) {
+		transport, _ := makeTestTransport(t)
+
+		rec := makeRequest(t, transport, http.MethodPost, path, "")
+
+		assertStatus(t, rec, http.StatusNotImplemented)
+		errMsg := assertHasError(t, rec)
+		if !strings.Contains(errMsg, "RevokeAccess not implemented") {
+			t.Errorf("expected error to mention RevokeAccess, got %q", errMsg)
+		}
+	})
+
+	t.Run("other methods are not allowed", func(t *testing.T) {
+		for _, method := range []string{http.MethodPut, http.MethodDelete, http.MethodPatch} {
+			t.Run(method, func(t *testing.T) {
+				transport, _ := makeTestTransport(t)
+
+				rec := makeRequest(t, transport, method, path, "")
+
+				assertStatus(t, rec, http.StatusMethodNotAllowed)
+				errMsg := assertHasError(t, rec)
+				if !strings.Contains(errMsg, "GET and POST") {
+					t.Errorf("expected error to mention GET and POST, got %q", errMsg)
+				}
+			})
+		}
+	})
+}
+
+func TestTransport_HandleRefreshToken(t *testing.T) {
+	const path = "/st2138-api/v1/access"
+
+	t.Run("success", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		var gotReason, gotToken string
+		runtime.RefreshTokenFn = func(ctx catena.TransportContext, reason string) (catena.RefreshTokenResult, catena.StatusResult) {
+			gotReason = reason
+			gotToken = ctx.AccessToken
+			return catena.RefreshTokenResult{Connected: true, Expiry: 12345}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		}
+
+		rec := makeRequestWithHeaders(t, transport, http.MethodGet, path+"?reason=expiring", "", map[string]string{"Authorization": "Bearer abc"})
+
+		assertStatus(t, rec, http.StatusOK)
+		assertContentType(t, rec, "application/json")
+		if gotReason != "expiring" {
+			t.Errorf("expected reason %q, got %q", "expiring", gotReason)
+		}
+		if gotToken != "Bearer abc" {
+			t.Errorf("expected access token %q, got %q", "Bearer abc", gotToken)
+		}
+
+		body := parseJSONBody(t, rec)
+		if body["connected"] != true {
+			t.Errorf("expected connected=true, got %v", body["connected"])
+		}
+		if body["expiry"] != float64(12345) {
+			t.Errorf("expected expiry=12345, got %v", body["expiry"])
+		}
+	})
+
+	t.Run("success without reason", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.RefreshTokenFn = func(_ catena.TransportContext, reason string) (catena.RefreshTokenResult, catena.StatusResult) {
+			if reason != "" {
+				t.Errorf("expected empty reason, got %q", reason)
+			}
+			return catena.RefreshTokenResult{Connected: false}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		}
+
+		rec := makeRequest(t, transport, http.MethodGet, path, "")
+
+		assertStatus(t, rec, http.StatusOK)
+		body := parseJSONBody(t, rec)
+		if body["connected"] != false {
+			t.Errorf("expected connected=false, got %v", body["connected"])
+		}
+		if body["expiry"] != float64(0) {
+			t.Errorf("expected expiry=0, got %v", body["expiry"])
+		}
+	})
+
+	t.Run("refresh token returns error", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.RefreshTokenFn = func(catena.TransportContext, string) (catena.RefreshTokenResult, catena.StatusResult) {
+			return catena.RefreshTokenResult{}, catena.StatusWithCode(catena.StatusCodeUnauthenticated, "invalid access token")
+		}
+
+		rec := makeRequest(t, transport, http.MethodGet, path, "")
+
+		assertStatus(t, rec, http.StatusUnauthorized)
+		errMsg := assertHasError(t, rec)
+		if errMsg != "invalid access token" {
+			t.Errorf("expected propagated error, got %q", errMsg)
+		}
+		assertBodyNotContains(t, rec, "connected")
+	})
+
+	t.Run("encode error is tolerated", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.RefreshTokenFn = func(catena.TransportContext, string) (catena.RefreshTokenResult, catena.StatusResult) {
+			return catena.RefreshTokenResult{Connected: true, Expiry: 1}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		}
+		rec := httptest.NewRecorder()
+		w := &failWriter{ResponseWriter: rec, failOnWrite: true}
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+
+		transport.handleRefreshToken(w, req)
+
+		assertStatus(t, rec, http.StatusOK)
+		if rec.Body.Len() != 0 {
+			t.Errorf("expected empty body after write failure, got %q", rec.Body.String())
+		}
+	})
+}
+
 func TestTransport_Fallback_Route(t *testing.T) {
 	handlerCalled := false
 	transport := NewTransport(config.RestOptions{
