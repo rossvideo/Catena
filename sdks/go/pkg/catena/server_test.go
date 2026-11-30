@@ -210,14 +210,11 @@ func TestServer_IsDev(t *testing.T) {
 	}
 }
 
-func TestServer_ParseTransportContext(t *testing.T) {
-	t.Run("ParsesTokenAndMetadata", func(t *testing.T) {
+func TestServer_ParseToken(t *testing.T) {
+	t.Run("ParsesTokenAndScopes", func(t *testing.T) {
 		srv := newTestServer(t, true)
-		token := validTestJWT
-		ctx, status := srv.parseTransportContext(TransportContext{
-			AccessToken: "Bearer " + token,
-			Metadata:    map[string][]string{"scope": {"read"}},
-		})
+		ctx := HandlerContext{authzEnabled: true}
+		status := srv.parseToken(&ctx, "Bearer "+validTestJWT)
 
 		if status.Code != StatusCodeOk {
 			t.Fatalf("expected OK status, got %v", status)
@@ -225,8 +222,8 @@ func TestServer_ParseTransportContext(t *testing.T) {
 		if ctx.Token == nil {
 			t.Fatal("expected parsed JWT token")
 		}
-		if ctx.Token.Raw != token {
-			t.Errorf("expected token raw value %q, got %q", token, ctx.Token.Raw)
+		if ctx.Token.Raw != validTestJWT {
+			t.Errorf("expected token raw value %q, got %q", validTestJWT, ctx.Token.Raw)
 		}
 		if !ctx.HasReadScope("all") {
 			t.Errorf("expected parsed token read scopes to include all, got %v", ctx.readScopes)
@@ -249,17 +246,13 @@ func TestServer_ParseTransportContext(t *testing.T) {
 		if !ctx.HasAnyReadScope() {
 			t.Errorf("expected parsed token scopes to satisfy read access, got %v", ctx.readScopes)
 		}
-		if len(ctx.Metadata["scope"]) != 1 || ctx.Metadata["scope"][0] != "read" {
-			t.Errorf("expected metadata to be preserved, got %v", ctx.Metadata)
-		}
 	})
 
 	// just to fill in coverage
 	t.Run("NilValidator", func(t *testing.T) {
 		srv := newTestServer(t, true)
 		srv.jwtValidator = nil // simulate a nil validator
-		ctx := validTestTransportContext(map[string][]string{})
-		_, status := srv.parseTransportContext(ctx)
+		status := srv.parseToken(&HandlerContext{}, validTestTransportContext(nil).AccessToken)
 		if status.Code != StatusCodeUnauthenticated {
 			t.Fatalf("expected UNAUTHENTICATED status, got %v", status)
 		}
@@ -278,12 +271,17 @@ func TestServer_ParseTransportContext(t *testing.T) {
 
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				ctx, status := srv.parseTransportContext(TransportContext{AccessToken: tt.accessToken})
+				metadata := map[string][]string{"k": {"v"}}
+				ctx := HandlerContext{Metadata: metadata, authzEnabled: true}
+				status := srv.parseToken(&ctx, tt.accessToken)
 				if status.Code != StatusCodeUnauthenticated {
 					t.Fatalf("expected UNAUTHENTICATED, got %v", status)
 				}
-				if ctx.Token != nil {
-					t.Fatalf("expected no token on parse failure, got %v", ctx.Token)
+				if ctx.Token != nil || ctx.readScopes != nil || ctx.writeScopes != nil {
+					t.Fatalf("expected no token or scopes on parse failure, got %+v", ctx)
+				}
+				if len(ctx.Metadata) != 1 || !ctx.authzEnabled {
+					t.Fatalf("expected handler context to be unchanged on parse failure, got %+v", ctx)
 				}
 			})
 		}
@@ -307,9 +305,8 @@ func TestServer_ParseTransportContext(t *testing.T) {
 
 		claims := conformantClaims("st2138:op")
 		delete(claims, "jti")
-		_, status := srv.parseTransportContext(TransportContext{
-			AccessToken: signTestToken(t, jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, claims),
-		})
+		ctx := HandlerContext{authzEnabled: true}
+		status := srv.parseToken(&ctx, signTestToken(t, jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, claims))
 		if status.Code != StatusCodeUnauthenticated {
 			t.Fatalf("expected UNAUTHENTICATED, got %v", status)
 		}
