@@ -2303,6 +2303,45 @@ func TestTransport_RefreshToken(t *testing.T) {
 		return client.RefreshToken(ctx, &protos.RefreshTokenPayload{Reason: reason})
 	}
 
+	// startWithServer serves the transport over bufconn with a real catena
+	// server behind it instead of the stub runtime, and returns a client for it.
+	startWithServer := func(t *testing.T, serverOpts catena.ServerOptions) (catena.Server, rpc.CatenaServiceClient) {
+		t.Helper()
+
+		lis := bufconn.Listen(bufSize)
+		opts := testOptions(1234)
+		opts.DisableHealth = true
+		transport := NewTransport(opts)
+
+		server, err := catena.NewServer(serverOpts)
+		if err != nil {
+			t.Fatalf("NewServer: %v", err)
+		}
+
+		runtime, ok := server.(catena.ServerRuntime)
+		if !ok {
+			t.Fatal("server does not implement ServerRuntime")
+		}
+		transport.runtime = runtime
+		t.Cleanup(func() { server.Shutdown(context.Background()) })
+
+		go func() {
+			if err := transport.grpcServer.Serve(lis); err != nil {
+				t.Logf("server stopped: %v", err)
+			}
+		}()
+		t.Cleanup(func() {
+			transport.grpcServer.Stop()
+			lis.Close()
+		})
+		time.Sleep(10 * time.Millisecond)
+
+		client, clientCleanup := setupGRPCClient(t, context.Background(), lis)
+		t.Cleanup(clientCleanup)
+
+		return server, client
+	}
+
 	t.Run("success passes token and reason and maps result", func(t *testing.T) {
 		var gotToken, gotReason string
 		resp, err := call(t, func(ctx catena.TransportContext, reason string) (catena.RefreshTokenResult, catena.StatusResult) {
@@ -2339,46 +2378,51 @@ func TestTransport_RefreshToken(t *testing.T) {
 		}
 	})
 
+	// With authorization disabled the server validates no token and no stream
+	// ever expires, so a refresh always reports connected with no expiry. It would never
+	// report connected false, which would make a compliant client reconnect in a loop
+	t.Run("authorization disabled reports connected with no expiry", func(t *testing.T) {
+		_, client := startWithServer(t, catena.ServerOptions{AuthzEnabled: false})
+
+		t.Run("no token", func(t *testing.T) {
+			ctx := metadata.NewOutgoingContext(context.Background(), metadata.MD{})
+
+			resp, err := client.RefreshToken(ctx, &protos.RefreshTokenPayload{Reason: "test"})
+			assertNoError(t, err)
+
+			if !resp.GetConnected() {
+				t.Error("expected connected true")
+			}
+			if resp.GetExp() != 0 {
+				t.Errorf("expected exp 0, got %d", resp.GetExp())
+			}
+		})
+
+		t.Run("invalid token", func(t *testing.T) {
+			ctx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", "Bearer not-a-jwt"))
+
+			resp, err := client.RefreshToken(ctx, &protos.RefreshTokenPayload{Reason: "test"})
+			assertNoError(t, err)
+
+			if !resp.GetConnected() {
+				t.Error("expected connected true")
+			}
+			if resp.GetExp() != 0 {
+				t.Errorf("expected exp 0, got %d", resp.GetExp())
+			}
+		})
+	})
+
 	t.Run("extends stream while unrefreshed stream expires", func(t *testing.T) {
 		ctx := context.Background()
 
-		lis := bufconn.Listen(bufSize)
-		opts := testOptions(1234)
-		opts.DisableHealth = true
-		transport := NewTransport(opts)
-
 		// Create a server with authorization enabled
-		server, err := catena.NewServer(catena.ServerOptions{
+		server, client := startWithServer(t, catena.ServerOptions{
 			AuthzEnabled: true,
 			JwtOptions: catena.JwtValidationOptions{
 				InsecureSkipSignatureValidation: true,
 			},
 		})
-		if err != nil {
-			t.Fatalf("NewServer: %v", err)
-		}
-
-		runtime, ok := server.(catena.ServerRuntime)
-		if !ok {
-			t.Fatal("server does not implement ServerRuntime")
-		}
-		transport.runtime = runtime
-		t.Cleanup(func() { server.Shutdown(context.Background()) })
-
-		// Start the server
-		go func() {
-			if err := transport.grpcServer.Serve(lis); err != nil {
-				t.Logf("server stopped: %v", err)
-			}
-		}()
-		t.Cleanup(func() {
-			transport.grpcServer.Stop()
-			lis.Close()
-		})
-		time.Sleep(10 * time.Millisecond)
-
-		client, clientCleanup := setupGRPCClient(t, ctx, lis)
-		t.Cleanup(clientCleanup)
 
 		// The JWT library truncates exp to whole seconds by default, which would
 		// make a 100ms expiry round to already expired. Keep millisecond precision

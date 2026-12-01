@@ -1887,6 +1887,27 @@ func (w *sseBroadcastWriter) Flush() {
 func TestTransport_HandleRefreshToken(t *testing.T) {
 	const path = "/st2138-api/v1/access"
 
+	// newTransportWithServer returns a REST transport with a real catena server
+	// behind it instead of the stub runtime.
+	newTransportWithServer := func(t *testing.T, serverOpts catena.ServerOptions) (*Transport, catena.Server) {
+		t.Helper()
+
+		transport := NewTransport(config.RestOptions{Port: 8080})
+
+		built, err := catena.NewServer(serverOpts)
+		if err != nil {
+			t.Fatalf("NewServer: %v", err)
+		}
+		runtime, ok := built.(catena.ServerRuntime)
+		if !ok {
+			t.Fatal("server does not implement ServerRuntime")
+		}
+		transport.runtime = runtime
+		t.Cleanup(func() { built.Shutdown(context.Background()) })
+
+		return transport, built
+	}
+
 	t.Run("success", func(t *testing.T) {
 		transport, runtime := makeTestTransport(t)
 		var gotReason, gotToken string
@@ -1970,30 +1991,55 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 		}
 	})
 
+	// With authorization disabled the server validates no token and no stream
+	// ever expires, so a refresh always reports connected with no expiry. It
+	// must never report connected false, which would make a compliant client
+	// reconnect in a loop. No stream is open here, the strictest case.
+	t.Run("authorization disabled reports connected with no expiry", func(t *testing.T) {
+		transport, _ := newTransportWithServer(t, catena.ServerOptions{AuthzEnabled: false})
+
+		t.Run("no token", func(t *testing.T) {
+			rec := makeRequestWithHeaders(t, transport, http.MethodGet, path, "", nil)
+
+			assertStatus(t, rec, http.StatusOK)
+			assertContentType(t, rec, "application/json")
+			body := parseJSONBody(t, rec)
+			if body["connected"] != true {
+				t.Errorf("expected connected=true, got %v", body["connected"])
+			}
+			if body["exp"] != float64(0) {
+				t.Errorf("expected exp=0, got %v", body["exp"])
+			}
+		})
+
+		t.Run("invalid token", func(t *testing.T) {
+			rec := makeRequestWithHeaders(t, transport, http.MethodGet, path, "", map[string]string{"Authorization": "Bearer not-a-jwt"})
+
+			assertStatus(t, rec, http.StatusOK)
+			assertContentType(t, rec, "application/json")
+			body := parseJSONBody(t, rec)
+			if body["connected"] != true {
+				t.Errorf("expected connected=true, got %v", body["connected"])
+			}
+			if body["exp"] != float64(0) {
+				t.Errorf("expected exp=0, got %v", body["exp"])
+			}
+		})
+	})
+
 	// Runs the real server behind the REST transport. Two SSE streams share a
 	// short-lived token; only stream A is refreshed, through the real access route
 	// so the mux and handleAccess are exercised. Stream B must end with a
 	// token-expired error while stream A survives past the original expiry and
 	// still receives broadcasts.
 	t.Run("extends stream while unrefreshed stream expires", func(t *testing.T) {
-		transport := NewTransport(config.RestOptions{Port: 8080})
-
-		built, err := catena.NewServer(catena.ServerOptions{
+		transport, built := newTransportWithServer(t, catena.ServerOptions{
 			AuthzEnabled: true,
 			IsDev:        true,
 			JwtOptions: catena.JwtValidationOptions{
 				InsecureSkipSignatureValidation: true,
 			},
 		})
-		if err != nil {
-			t.Fatalf("NewServer: %v", err)
-		}
-		runtime, ok := built.(catena.ServerRuntime)
-		if !ok {
-			t.Fatal("server does not implement ServerRuntime")
-		}
-		transport.runtime = runtime
-		t.Cleanup(func() { built.Shutdown(context.Background()) })
 
 		prevPrecision := jwt.TimePrecision
 		jwt.TimePrecision = time.Millisecond

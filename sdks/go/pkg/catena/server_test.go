@@ -3536,12 +3536,12 @@ func TestServer_RefreshToken(t *testing.T) {
 		}
 	})
 
-	t.Run("success returns connected with the raw exp claim", func(t *testing.T) {
+	t.Run("success returns the raw exp claim and stores it with the leeway", func(t *testing.T) {
 		const leeway = 30 * time.Second
 		env := newEnv(t, leeway, nil)
 		exp := time.Now().Add(time.Hour).Truncate(time.Second)
 
-		connect(t, env, sign(t, userClaims("alice", st2138.ScopeMon, exp.Add(-time.Minute))))
+		conn := connect(t, env, sign(t, userClaims("alice", st2138.ScopeMon, exp.Add(-time.Minute))))
 
 		result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, userClaims("alice", st2138.ScopeMon, exp))}, "test")
 		if !status.IsOk() {
@@ -3551,8 +3551,117 @@ func TestServer_RefreshToken(t *testing.T) {
 		if want := (RefreshTokenResult{Connected: true, Expiry: uint64(exp.Unix())}); result != want {
 			t.Fatalf("result = %+v, want %+v", result, want)
 		}
+
+		// The connection keeps the same effective expiry Connect would have stored.
+		if got, want := env.cq.getConnectionExpiry(conn), exp.Add(leeway); !got.Equal(want) {
+			t.Fatalf("stored expiry = %v, want exp plus leeway %v", got, want)
+		}
 	})
 
+	// Each subtest registers a connection with one token and refreshes with
+	// another whose identity differs. The refresh must report not connected and
+	// leave the connection alone.
+	t.Run("never extends a connection of another identity", func(t *testing.T) {
+		t.Run("another session of the same sub", func(t *testing.T) {
+			env := newEnv(t, 0, nil)
+			originalExp := time.Now().Add(time.Minute).Truncate(time.Second)
+
+			conn := connect(t, env, sign(t, jwt.MapClaims{
+				"sid": "session-1", "sub": "alice", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Unix()),
+			}))
+
+			result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, jwt.MapClaims{
+				"sid": "session-2", "sub": "alice", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Add(time.Hour).Unix()),
+			})}, "test")
+
+			if !status.IsOk() {
+				t.Fatalf("status = %+v, want OK", status)
+			}
+			if result != (RefreshTokenResult{}) {
+				t.Fatalf("result = %+v, want {Connected: false, Expiry: 0}", result)
+			}
+			if got := env.cq.getConnectionExpiry(conn); !got.Equal(originalExp) {
+				t.Fatalf("stored expiry = %v, want unchanged %v", got, originalExp)
+			}
+		})
+
+		t.Run("another client of the same sub", func(t *testing.T) {
+			env := newEnv(t, 0, nil)
+			originalExp := time.Now().Add(time.Minute).Truncate(time.Second)
+
+			conn := connect(t, env, sign(t, jwt.MapClaims{
+				"sub": "alice", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Unix()),
+			}))
+
+			result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, jwt.MapClaims{
+				"sub": "alice", "azp": "client-2",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Add(time.Hour).Unix()),
+			})}, "test")
+
+			if !status.IsOk() {
+				t.Fatalf("status = %+v, want OK", status)
+			}
+			if result != (RefreshTokenResult{}) {
+				t.Fatalf("result = %+v, want {Connected: false, Expiry: 0}", result)
+			}
+			if got := env.cq.getConnectionExpiry(conn); !got.Equal(originalExp) {
+				t.Fatalf("stored expiry = %v, want unchanged %v", got, originalExp)
+			}
+		})
+
+		t.Run("another sub of the same client", func(t *testing.T) {
+			env := newEnv(t, 0, nil)
+			originalExp := time.Now().Add(time.Minute).Truncate(time.Second)
+
+			conn := connect(t, env, sign(t, jwt.MapClaims{
+				"sub": "alice", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Unix()),
+			}))
+
+			result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, jwt.MapClaims{
+				"sub": "bob", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Add(time.Hour).Unix()),
+			})}, "test")
+
+			if !status.IsOk() {
+				t.Fatalf("status = %+v, want OK", status)
+			}
+			if result != (RefreshTokenResult{}) {
+				t.Fatalf("result = %+v, want {Connected: false, Expiry: 0}", result)
+			}
+			if got := env.cq.getConnectionExpiry(conn); !got.Equal(originalExp) {
+				t.Fatalf("stored expiry = %v, want unchanged %v", got, originalExp)
+			}
+		})
+
+		t.Run("sid token against a sub and client id connection", func(t *testing.T) {
+			env := newEnv(t, 0, nil)
+			originalExp := time.Now().Add(time.Minute).Truncate(time.Second)
+
+			conn := connect(t, env, sign(t, jwt.MapClaims{
+				"sub": "alice", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Unix()),
+			}))
+
+			result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, jwt.MapClaims{
+				"sid": "session-1", "sub": "alice", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Add(time.Hour).Unix()),
+			})}, "test")
+
+			if !status.IsOk() {
+				t.Fatalf("status = %+v, want OK", status)
+			}
+			if result != (RefreshTokenResult{}) {
+				t.Fatalf("result = %+v, want {Connected: false, Expiry: 0}", result)
+			}
+			if got := env.cq.getConnectionExpiry(conn); !got.Equal(originalExp) {
+				t.Fatalf("stored expiry = %v, want unchanged %v", got, originalExp)
+			}
+		})
+	})
 }
 
 func TestServer_SetMaxConnections_Passthrough(t *testing.T) {

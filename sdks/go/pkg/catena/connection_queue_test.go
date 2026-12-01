@@ -81,6 +81,51 @@ func stopQueueOnCleanup(t *testing.T, cq connectionQueueInterface) {
 	})
 }
 
+// runConcurrently releases every function at the same moment and waits for all of them.
+func runConcurrently(funcs ...func()) {
+	var ready, done sync.WaitGroup
+	start := make(chan struct{})
+	ready.Add(len(funcs))
+	done.Add(len(funcs))
+
+	for _, fn := range funcs {
+		go func(fn func()) {
+			defer done.Done()
+			ready.Done()
+			<-start
+			fn()
+		}(fn)
+	}
+
+	ready.Wait()
+	close(start)
+	done.Wait()
+}
+
+// waitForCleanup waits for every shutdown goroutine spawned by the sweep.
+func waitForCleanup(t *testing.T, cq *connectionQueue) {
+	t.Helper()
+
+	finished := make(chan struct{})
+
+	go func() {
+		cq.expiryCleanupWg.Wait()
+		close(finished)
+	}()
+
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expiry cleanup goroutines did not finish")
+	}
+}
+
+func readState(cq *connectionQueue, conn *Connection) (ConnectionCloseReason, time.Time) {
+	cq.mu.Lock()
+	defer cq.mu.Unlock()
+	return conn.closeReason, conn.expiry
+}
+
 func TestNewConnectionQueue(t *testing.T) {
 	cq := newConnectionQueue(10, nil)
 
@@ -1071,6 +1116,163 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 		}
 		assertUnchanged(t, cq, conn, originalExpiry)
 	})
+
+	t.Run("shortens a connection when the new expiry is earlier", func(t *testing.T) {
+		cq, clock := newQueue(t)
+		conn := register(t, cq, identityA, clock.Now().Add(time.Hour))
+
+		shorter := clock.Now().Add(time.Minute)
+		if got := cq.refreshConnections(identityA, shorter, refreshed); got != 1 {
+			t.Fatalf("refreshConnections = %d, want 1", got)
+		}
+		if got := cq.getConnectionExpiry(conn); !got.Equal(shorter) {
+			t.Fatalf("expiry = %v, want the earlier %v", got, shorter)
+		}
+
+		go func() {
+			<-conn.Done
+			cq.deregisterConnection(conn.ID)
+		}()
+
+		// Moves past the shortened expiry, and still before the original one.
+		clock.Advance(2 * time.Minute)
+		if got := cq.sweepExpiredConnections(); got != 1 {
+			t.Fatalf("sweep after the shortened expiry = %d, want 1", got)
+		}
+
+		select {
+		case <-conn.Done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("connection was not closed at its shortened expiry")
+		}
+		if conn.CloseReason() != CloseReasonExpired {
+			t.Errorf("close reason = %s, want expired", conn.CloseReason())
+		}
+	})
+
+	// The tests below are meant to be run with -race:
+	// go test -race -count=1 -v -run 'TestConnectionQueue_RefreshConnections/Test_Race_Conditions' ./pkg/catena/
+	t.Run("Test Race Conditions", func(t *testing.T) {
+		// A refresh arrives at the moment the connection's token expires. A broadcast update runs at the same time
+		// and replaces the connection's token and scopes while the refresh is processing.
+		t.Run("refresh racing with the sweep", func(t *testing.T) {
+			update := &protos.PushUpdates{
+				Kind: &protos.PushUpdates_Value{Value: &protos.PushUpdates_PushValue{Oid: "test/param"}},
+			}
+
+			for i := 0; i < 200; i++ {
+				cq, clock := newQueue(t)
+				originalExpiry := clock.Now().Add(time.Minute)
+				conn := register(t, cq, identityA, originalExpiry)
+				newExpiry := clock.Now().Add(time.Hour)
+
+				var matched, swept int
+				runConcurrently(
+					func() { matched = cq.refreshConnections(identityA, newExpiry, refreshed) },
+					func() {
+						clock.Advance(2 * time.Minute)
+						swept = cq.sweepExpiredConnections()
+					},
+					func() { cq.notifyUpdate(update, "old:r") },
+				)
+
+				// Exactly one of them wins, the connection is either extended or expired.
+				if matched+swept != 1 {
+					t.Fatalf("iteration %d: matched=%d swept=%d, want exactly one of them to be 1", i, matched, swept)
+				}
+
+				reason, expiry := readState(cq, conn)
+				token, _, _ := getTokenAndScopes(cq, conn)
+
+				if matched == 1 {
+					// If the refresh won the connection must be extended and not closed
+					// and the new token and scopes must be set
+
+					if reason != CloseReasonNone || !expiry.Equal(newExpiry) || token != newToken {
+						t.Fatalf("iteration %d: refresh accepted but reason=%s expiry=%v newToken=%v", i, reason, expiry, token == newToken)
+					}
+
+					select {
+					case <-conn.Done:
+						t.Fatalf("iteration %d: connection with an accepted refresh was closed", i)
+					default:
+					}
+
+					cq.deregisterConnection(conn.ID)
+				} else {
+
+					// If the sweep won the connection must be expired
+					if reason != CloseReasonExpired || !expiry.Equal(originalExpiry) || token != oldToken {
+						t.Fatalf("iteration %d: refresh rejected but reason=%s expiry=%v oldToken=%v", i, reason, expiry, token == oldToken)
+					}
+
+					go func() {
+						<-conn.Done
+						cq.deregisterConnection(conn.ID)
+					}()
+				}
+
+				waitForCleanup(t, cq)
+
+				if cq.connectionCount() != 0 {
+					t.Fatalf("iteration %d: connection count = %d, want 0", i, cq.connectionCount())
+				}
+			}
+		})
+
+		// A refresh arrives while the queue is shutting down.
+		t.Run("refresh racing with shutdown", func(t *testing.T) {
+			for i := 0; i < 200; i++ {
+				cq, clock := newQueue(t)
+				originalExpiry := clock.Now().Add(time.Minute)
+				conn := register(t, cq, identityA, originalExpiry)
+				newExpiry := clock.Now().Add(time.Hour)
+
+				go func() {
+					<-conn.Done
+					cq.deregisterConnection(conn.ID)
+				}()
+
+				var matched int
+				runConcurrently(
+					func() { matched = cq.refreshConnections(identityA, newExpiry, refreshed) },
+					func() { cq.shutdown(context.Background()) },
+				)
+
+				// The refresh either landed before shutdown began or matched nothing.
+				if matched != 0 && matched != 1 {
+					t.Fatalf("iteration %d: refreshConnections = %d, want 0 or 1", i, matched)
+				}
+
+				reason, expiry := readState(cq, conn)
+				token, _, _ := getTokenAndScopes(cq, conn)
+				if matched == 1 {
+					// If the refresh ran first the new expiry and token must be set
+					if !expiry.Equal(newExpiry) || token != newToken {
+						t.Fatalf("iteration %d: refresh accepted but expiry=%v newToken=%v", i, expiry, token == newToken)
+					}
+				} else {
+					// If shutdown ran first the refresh must leave the original expiry and token
+					if !expiry.Equal(originalExpiry) || token != oldToken {
+						t.Fatalf("iteration %d: refresh rejected but expiry=%v oldToken=%v", i, expiry, token == oldToken)
+					}
+				}
+
+				// Shutdown closes the connection either way.
+				if reason != CloseReasonShutdown {
+					t.Fatalf("iteration %d: close reason = %s, want shutdown", i, reason)
+				}
+				select {
+				case <-conn.Done:
+				default:
+					t.Fatalf("iteration %d: Done was not closed", i)
+				}
+				if cq.connectionCount() != 0 {
+					t.Fatalf("iteration %d: connection count = %d, want 0", i, cq.connectionCount())
+				}
+			}
+		})
+	})
 }
 
 func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
@@ -1376,51 +1578,6 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 	// go test -race -count=1 -v -run 'TestConnectionQueue_SweepExpiredConnections/Test_Race_Conditions' ./pkg/catena/
 	t.Run("Test Race Conditions", func(t *testing.T) {
 		raceStart := time.Date(2026, time.November, 11, 12, 0, 0, 0, time.UTC)
-
-		// runConcurrently releases every function at the same moment and waits for all of them.
-		runConcurrently := func(funcs ...func()) {
-			var ready, done sync.WaitGroup
-			start := make(chan struct{})
-			ready.Add(len(funcs))
-			done.Add(len(funcs))
-
-			for _, fn := range funcs {
-				go func(fn func()) {
-					defer done.Done()
-					ready.Done()
-					<-start
-					fn()
-				}(fn)
-			}
-
-			ready.Wait()
-			close(start)
-			done.Wait()
-		}
-
-		// waitForCleanup waits for every shutdown goroutine spawned by the sweep.
-		waitForCleanup := func(t *testing.T, cq *connectionQueue) {
-			t.Helper()
-
-			finished := make(chan struct{})
-
-			go func() {
-				cq.expiryCleanupWg.Wait()
-				close(finished)
-			}()
-
-			select {
-			case <-finished:
-			case <-time.After(2 * time.Second):
-				t.Fatal("expiry cleanup goroutines did not finish")
-			}
-		}
-
-		readState := func(cq *connectionQueue, conn *Connection) (ConnectionCloseReason, time.Time) {
-			cq.mu.Lock()
-			defer cq.mu.Unlock()
-			return conn.closeReason, conn.expiry
-		}
 
 		// The client disconnects (deregisters) at the same time a sweep
 		// marks the connection to be expired.
