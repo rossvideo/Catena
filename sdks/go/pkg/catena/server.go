@@ -437,6 +437,10 @@ func NewServer(opts config.ServerOptions) (Server, error) {
 
 	var validator jwtValidatorInterface
 	if opts.AuthzEnabled {
+		if err := opts.JwtOptions.Validate(); err != nil {
+			cancel()
+			return nil, fmt.Errorf("invalid jwt options: %w", err)
+		}
 		var err error
 		validator, err = newJwtValidator(ctx, log, opts.JwtOptions)
 		if err != nil {

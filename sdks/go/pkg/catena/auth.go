@@ -47,6 +47,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -329,15 +330,35 @@ func classifyDiscoveryError(ctx context.Context, err error) error {
 	return backoff.Permanent(doErr)
 }
 
-// requiredClaimNames are the Catena access-token claims that are always required.
-// azp and client_id are a separate "at least one" rule. sid is optional.
-var requiredClaimNames = []string{
+// requiredClaims lists every claim an access token must carry. iss, aud, exp,
+// nbf, and iat are also checked by the jwt parser options in validateJwt, so this
+// overlaps with the library on purpose: the required set can be read in one place.
+var requiredClaims = []string{
 	"iss",
 	"sub",
 	"aud",
+	"exp",
+	"nbf",
 	"iat",
 	"jti",
 	"scope",
+}
+
+// requiredOneOf lists groups of claims where at least one must be present.
+var requiredOneOf = [][]string{
+	{"azp", "client_id", "sid"},
+}
+
+// stringClaims are the claims the jwt library cannot validate. When one is
+// present it must be a string and non-empty, except scope. An empty scope is
+// a valid token that grants no access.
+var stringClaims = []string{
+	"sub",
+	"jti",
+	"scope",
+	"azp",
+	"client_id",
+	"sid",
 }
 
 // ValidateJWT verifies a JWT signature against the provided JWKS URL.
@@ -350,20 +371,16 @@ func (v *jwtValidator) validateJwt(tokenString string) (*jwt.Token, error) {
 	}
 
 	// Signature verification is the only check InsecureSkipSignatureValidation turns off.
-	// Time-window checks stay on in both modes. iss and aud values are compared
-	// only when Issuer and Audience are configured; their presence is always required.
+	// The time-window, issuer, and audience checks stay on in both modes, and are checked
+	// by the jwt library.
 	parseOptions := []jwt.ParserOption{
 		jwt.WithValidMethods(v.signingMethods()),
 		jwt.WithJSONNumber(),
 		jwt.WithExpirationRequired(),
 		jwt.WithNotBeforeRequired(),
 		jwt.WithIssuedAt(),
-	}
-	if v.options.Issuer != "" {
-		parseOptions = append(parseOptions, jwt.WithIssuer(v.options.Issuer))
-	}
-	if v.options.Audience != "" {
-		parseOptions = append(parseOptions, jwt.WithAudience(v.options.Audience))
+		jwt.WithIssuer(v.options.Issuer),
+		v.audienceOption(),
 	}
 	if v.options.Leeway > 0 {
 		parseOptions = append(parseOptions, jwt.WithLeeway(v.options.Leeway))
@@ -387,92 +404,53 @@ func (v *jwtValidator) validateJwt(tokenString string) (*jwt.Token, error) {
 	return token, nil
 }
 
-// enforceRequiredClaims checks claim presence and shape. Value checks for exp,
-// nbf, and a future iat are done by the parser options in validateJwt, which
-// also apply Leeway. WithIssuedAt does not require iat to be present, so that
-// check lives here along with the claims the library cannot require.
+// audienceOption sets the jwt parser option for the relevant audience check.
+// aud must match either all of the expected audiences, or any one of them,
+// depending on the configured AudienceMatch option.
+func (v *jwtValidator) audienceOption() jwt.ParserOption {
+	if v.options.AudienceMatch == AudienceMatchAll {
+		return jwt.WithAllAudiences(v.options.Audience...)
+	}
+	return jwt.WithAudience(v.options.Audience...)
+}
+
+// enforceRequiredClaims runs after the parser options in validateJwt have
+// compared iss, aud, exp, nbf, and iat, including Leeway. It checks that every
+// required claim is present, and that the claims the jwt library cannot validate
+// are strings and non-empty, except for scope.
 func enforceRequiredClaims(token *jwt.Token) error {
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok || claims == nil {
 		return fmt.Errorf("invalid claims type %T", token.Claims)
 	}
-	for _, name := range requiredClaimNames {
-		var err error
-		switch name {
-		case "sub", "jti":
-			_, err = enforceStringClaim(claims, name, true, false)
-		case "iss", "scope":
-			_, err = enforceStringClaim(claims, name, true, true)
-		case "aud":
-			err = enforceAudience(claims)
-		case "iat":
-			date, err := claims.GetIssuedAt()
-			if err != nil {
-				return fmt.Errorf("invalid claim iat: %w", err)
-			}
-			if date == nil {
-				return fmt.Errorf("missing required claim: iat")
-			}
-		default:
-			err = fmt.Errorf("unhandled required claim %q", name)
-		}
-		if err != nil {
-			return err
+	for _, name := range requiredClaims {
+		if _, ok := claims[name]; !ok {
+			return fmt.Errorf("missing required claim: %s", name)
 		}
 	}
-	// At least one of azp and client_id. A present claim must be a non-empty string.
-	azp, err := enforceStringClaim(claims, "azp", false, false)
-	if err != nil {
-		return err
-	}
-	clientID, err := enforceStringClaim(claims, "client_id", false, false)
-	if err != nil {
-		return err
-	}
-	if !azp && !clientID {
-		return fmt.Errorf("missing required claim: azp or client_id")
-	}
-	// sid is optional, non-empty string.
-	_, err = enforceStringClaim(claims, "sid", false, false)
-	return err
-}
-
-// enforceStringClaim reads a string claim. required makes an absent claim an error.
-// emptyOK allows "" as a valid value (scope and iss). The bool reports whether
-// a valid value was present.
-func enforceStringClaim(claims jwt.MapClaims, name string, required, emptyOK bool) (bool, error) {
-	raw, ok := claims[name]
-	if !ok {
-		if required {
-			return false, fmt.Errorf("missing required claim: %s", name)
+	for _, group := range requiredOneOf {
+		present := slices.ContainsFunc(group, func(name string) bool {
+			_, ok := claims[name]
+			return ok
+		})
+		if !present {
+			return fmt.Errorf("missing required claim: %s", strings.Join(group, " or "))
 		}
-		return false, nil
 	}
-	value, isString := raw.(string)
-	if !isString {
-		return false, fmt.Errorf("invalid claim %s: expected string", name)
-	}
-	if value == "" && !emptyOK {
-		return false, fmt.Errorf("invalid claim %s: empty", name)
-	}
-	return true, nil
-}
-
-// enforceAudience checks that the audience claim is present and valid.
-func enforceAudience(claims jwt.MapClaims) error {
-	raw, ok := claims["aud"]
-	if !ok {
-		return fmt.Errorf("missing required claim: aud")
-	}
-	_, err := claims.GetAudience()
-	if err != nil {
-		return fmt.Errorf("invalid claim aud: %w", err)
-	}
-	// GetAudience treats some wrong types as absent, so the raw value is checked too.
-	switch raw.(type) {
-	case string, []string, []any:
-	default:
-		return fmt.Errorf("invalid claim aud: expected string or array of strings")
+	for _, claim := range stringClaims {
+		raw, ok := claims[claim]
+		// Not every string claim is required to be present, all that are
+		// required are already checked above.
+		if !ok {
+			continue
+		}
+		value, isString := raw.(string)
+		if !isString {
+			return fmt.Errorf("invalid claim %s: expected string", claim)
+		}
+		if value == "" && claim != "scope" {
+			return fmt.Errorf("invalid claim %s: empty", claim)
+		}
 	}
 	return nil
 }

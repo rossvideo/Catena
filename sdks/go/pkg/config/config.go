@@ -39,8 +39,11 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -171,6 +174,17 @@ type ServerOptions struct {
 	Logger *slog.Logger `env:"-"`
 }
 
+// AudienceMatch selects how a token's aud claim is compared with the expected
+// audiences in JwtValidationOptions.Audience.
+type AudienceMatch = string
+
+const (
+	// AudienceMatchAny accepts a token whose aud contains at least one expected audience.
+	AudienceMatchAny AudienceMatch = "any"
+	// AudienceMatchAll requires a token's aud to contain every expected audience (default).
+	AudienceMatchAll AudienceMatch = "all"
+)
+
 // JwtValidationOptions controls JWT validation and JWKS discovery.
 //
 // When authorization is enabled, every access token must include iss, sub, aud,
@@ -178,26 +192,53 @@ type ServerOptions struct {
 // sid may be omitted; when present it must be a non-empty string. scope must be
 // a string and may be empty. jti is checked for presence only, not as a UUID.
 // Those presence and type checks always run, regardless of signature validation.
+//
+// Issuer and Audience are required when authorization is enabled, including when
+// InsecureSkipSignatureValidation is set.
 type JwtValidationOptions struct {
 	// AllowedAlgs specifies which signing algorithms are allowed. If empty, defaults to ES256.
 	AllowedAlgs []string
-	// Audience is the expected aud value. When empty, aud must still be present
-	// but any value is accepted. aud may be a string or an array of strings.
-	Audience string `env:"JWT_AUDIENCE" flag:"jwt-audience"`
+	// Audience lists the expected aud values. At least one is required when
+	// authorization is enabled. A token's aud may be a string or an array of strings.
+	// AudienceMatch selects whether one or all of these must appear in it.
+	Audience []string `env:"JWT_AUDIENCE" flag:"jwt-audience"`
+	// AudienceMatch is AudienceMatchAny or AudienceMatchAll (default).
+	AudienceMatch AudienceMatch `env:"JWT_AUDIENCE_MATCH" flag:"jwt-audience-match"`
 	// Issuer is the expected iss value, and used to discover the JWKS endpoint when
-	// signature validation is enabled. When empty, iss must still be present but any
-	// value is accepted. Required when InsecureSkipSignatureValidation is false (default behavior).
+	// signature validation is enabled. Required when authorization is enabled.
 	Issuer string `env:"JWT_ISSUER" flag:"jwt-issuer"`
 	// Leeway is the clock skew allowed when validating "exp", "nbf", and "iat" claims. Optional.
 	Leeway time.Duration
 	// InsecureSkipSignatureValidation disables JWT signature verification only.
-	// Claim presence, claim types, and the exp, nbf, and iat checks stay on.
+	// Claim presence, claim types, the issuer and audience comparison, and the exp,
+	// nbf, and iat checks stay on.
 	// Zero value (false) means that signatures are being validated, non-zero value (true) means validation is being skipped.
 	InsecureSkipSignatureValidation bool `env:"JWT_INSECURE_SKIP_SIGNATURE_VALIDATION" flag:"jwt-insecure-skip-signature-validation"`
 	// StartupRetryMaxElapsed bounds JWT JWKS discovery retries during startup. Zero disables retrying and attempts once. Negative values are retried indefinitely.
 	StartupRetryMaxElapsedTime time.Duration `env:"JWT_STARTUP_RETRY_MAX_ELAPSED" flag:"jwt-startup-retry-max-elapsed"`
 	// Http allows users to provide a custom HTTP client for discovering the JWKS. Optional.
 	Http *http.Client
+}
+
+// Validate checks that all necessary JWT validation options are set.
+// Issuer and at least one Audience are required, with or without signature
+// validation. AudienceMatch must be set to either AudienceMatchAny or AudienceMatchAll.
+func (o JwtValidationOptions) Validate() error {
+	var errs []error
+	if strings.TrimSpace(o.Issuer) == "" {
+		errs = append(errs, errors.New("jwt issuer is required when authorization is enabled: set JwtOptions.Issuer (--jwt-issuer)"))
+	}
+	if len(o.Audience) == 0 {
+		errs = append(errs, errors.New("jwt audience is required when authorization is enabled: set JwtOptions.Audience (--jwt-audience)"))
+	} else if slices.ContainsFunc(o.Audience, func(aud string) bool { return strings.TrimSpace(aud) == "" }) {
+		errs = append(errs, errors.New("jwt audience must not contain an empty value: check JwtOptions.Audience (--jwt-audience)"))
+	}
+	switch strings.ToLower(strings.TrimSpace(o.AudienceMatch)) {
+	case AudienceMatchAny, AudienceMatchAll:
+	default:
+		errs = append(errs, fmt.Errorf("jwt audience match %q is not valid (valid: %s, %s)", o.AudienceMatch, AudienceMatchAny, AudienceMatchAll))
+	}
+	return errors.Join(errs...)
 }
 
 // ResolvedAllowedAlgs returns configured signing algorithms, defaulting to ES256 when unset.
@@ -347,7 +388,8 @@ func DefaultServerOptions() ServerOptions {
 func DefaultJwtValidationOptions() JwtValidationOptions {
 	return JwtValidationOptions{
 		AllowedAlgs:                     nil, // will default to ES256 in the code if empty
-		Audience:                        "",
+		Audience:                        nil,
+		AudienceMatch:                   AudienceMatchAll,
 		Issuer:                          "",
 		Leeway:                          0,
 		InsecureSkipSignatureValidation: false,
@@ -382,7 +424,8 @@ var _ slog.LogValuer = DashboardOptions{}
 func (o JwtValidationOptions) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("issuer", o.Issuer),
-		slog.String("audience", o.Audience),
+		slog.String("audience", strings.Join(o.Audience, ",")),
+		slog.String("audience_match", o.AudienceMatch),
 		slog.Bool("insecure_skip_signature_validation", o.InsecureSkipSignatureValidation),
 		slog.Duration("leeway", o.Leeway),
 		slog.String("allowed_algs", strings.Join(o.ResolvedAllowedAlgs(), ",")),
