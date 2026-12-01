@@ -571,7 +571,7 @@ function escapeHtml(text) {
 
 let demoConfig = {
     jwtIssuer: '',
-    jwtAudience: ''
+    jwtAudience: []
 };
 
 async function loadDemoConfig() {
@@ -590,11 +590,18 @@ async function loadDemoConfig() {
 const STATIC_CLAIM_ISSUER = 'catena-demo';
 const STATIC_CLAIM_AUDIENCE = 'catena-demo';
 
+// The aud field takes a comma-separated list. One value is sent as a string,
+// several as an array, so a server expecting every audience can be satisfied.
+function defaultAudienceText() {
+    const audience = Array.isArray(demoConfig.jwtAudience) ? demoConfig.jwtAudience : [];
+    return audience.join(', ') || STATIC_CLAIM_AUDIENCE;
+}
+
 function defaultClaimValues() {
     return {
         iss: demoConfig.jwtIssuer || STATIC_CLAIM_ISSUER,
         sub: 'demo-user',
-        aud: demoConfig.jwtAudience || STATIC_CLAIM_AUDIENCE,
+        aud: defaultAudienceText(),
         exp: '3600',
         nbf: '-30',
         iat: '-30',
@@ -621,7 +628,7 @@ function fillIssuerAudienceDefaults() {
     const iss = claimInput('iss');
     const aud = claimInput('aud');
     if (iss && iss.value === STATIC_CLAIM_ISSUER) iss.value = demoConfig.jwtIssuer || STATIC_CLAIM_ISSUER;
-    if (aud && aud.value === STATIC_CLAIM_AUDIENCE) aud.value = demoConfig.jwtAudience || STATIC_CLAIM_AUDIENCE;
+    if (aud && aud.value === STATIC_CLAIM_AUDIENCE) aud.value = defaultAudienceText();
 }
 
 function resetScopeDefaults() {
@@ -727,10 +734,14 @@ function buildDemoToken() {
     const now = Math.floor(Date.now() / 1000);
     const claims = {};
 
-    ['iss', 'sub', 'aud'].forEach(name => {
+    ['iss', 'sub'].forEach(name => {
         const value = claimValue(name);
         if (value !== '') claims[name] = value;
     });
+
+    const audience = claimValue('aud').split(',').map(a => a.trim()).filter(a => a !== '');
+    if (audience.length === 1) claims.aud = audience[0];
+    else if (audience.length > 1) claims.aud = audience;
 
     for (const name of ['exp', 'nbf', 'iat']) {
         const raw = claimValue(name);
