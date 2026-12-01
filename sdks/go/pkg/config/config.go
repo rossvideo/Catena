@@ -233,7 +233,7 @@ func (o JwtValidationOptions) Validate() error {
 	} else if slices.ContainsFunc(o.Audience, func(aud string) bool { return strings.TrimSpace(aud) == "" }) {
 		errs = append(errs, errors.New("jwt audience must not contain an empty value: check JwtOptions.Audience (--jwt-audience)"))
 	}
-	switch strings.ToLower(strings.TrimSpace(o.AudienceMatch)) {
+	switch o.AudienceMatch {
 	case AudienceMatchAny, AudienceMatchAll:
 	default:
 		errs = append(errs, fmt.Errorf("jwt audience match %q is not valid (valid: %s, %s)", o.AudienceMatch, AudienceMatchAny, AudienceMatchAll))

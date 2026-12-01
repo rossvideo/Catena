@@ -49,6 +49,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -416,7 +417,9 @@ func TestNewJwtValidator_Retry(t *testing.T) {
 	})
 }
 
-var requiredClaims = []string{
+// wantRequiredClaims is the spec for the always-required claims, kept apart from
+// the production list so dropping one from requiredClaims fails a test.
+var wantRequiredClaims = []string{
 	"iss",
 	"sub",
 	"aud",
@@ -427,15 +430,32 @@ var requiredClaims = []string{
 	"scope",
 }
 
+// The issuer and audience every test validator expects. conformantClaims carries them.
+const (
+	testIssuer   = "https://issuer.example"
+	testAudience = "catena-demo"
+)
+
+// testJwtOptions returns the options NewServer needs when authorization is on:
+// signature validation off, with the issuer and audience conformantClaims carries.
+func testJwtOptions() JwtValidationOptions {
+	return JwtValidationOptions{
+		InsecureSkipSignatureValidation: true,
+		Issuer:                          testIssuer,
+		Audience:                        []string{testAudience},
+		AudienceMatch:                   AudienceMatchAll,
+	}
+}
+
 // conformantClaims returns a claim set that satisfies the Catena access-token
 // rules: every always-required claim, azp, client_id set, and sid omitted.
 func conformantClaims(scope string) jwt.MapClaims {
 	issued := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
 	expires := time.Date(3005, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
 	return jwt.MapClaims{
-		"iss":       "https://issuer.example",
+		"iss":       testIssuer,
 		"sub":       "test-user",
-		"aud":       "catena-demo",
+		"aud":       testAudience,
 		"exp":       float64(expires),
 		"nbf":       float64(issued),
 		"iat":       float64(issued),
@@ -467,7 +487,7 @@ func insecureJWTMode() jwtTestMode {
 	return jwtTestMode{
 		name:     "skip signature",
 		insecure: true,
-		options:  JwtValidationOptions{InsecureSkipSignatureValidation: true},
+		options:  testJwtOptions(),
 	}
 }
 
@@ -475,7 +495,10 @@ func signedJWTMode() jwtTestMode {
 	return jwtTestMode{
 		name: "verify signature",
 		options: JwtValidationOptions{
-			AllowedAlgs: []string{jwt.SigningMethodHS256.Alg()},
+			AllowedAlgs:   []string{jwt.SigningMethodHS256.Alg()},
+			Issuer:        testIssuer,
+			Audience:      []string{testAudience},
+			AudienceMatch: AudienceMatchAll,
 		},
 	}
 }
@@ -542,7 +565,7 @@ func testCatenaClaims(t *testing.T, mode jwtTestMode) {
 		testValidClaims(t, mode, claims)
 	})
 
-	for _, name := range requiredClaims {
+	for _, name := range wantRequiredClaims {
 		t.Run("missing "+name, func(t *testing.T) {
 			claims := conformantClaims("st2138:op")
 			delete(claims, name)
@@ -639,32 +662,88 @@ func testCatenaClaims(t *testing.T, mode jwtTestMode) {
 		testInvalidClaims(t, mode, claims, "aud")
 	})
 
-	t.Run("unconfigured issuer", func(t *testing.T) {
+	t.Run("wrong type iss", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["iss"] = 1
+		testInvalidClaims(t, mode, claims, "iss")
+	})
+
+	// Issuer and audience are always compared. The jwt library also treats an
+	// empty value as missing, so "" and [] are rejected the same way as an absent claim.
+	t.Run("issuer mismatch", func(t *testing.T) {
 		claims := conformantClaims("st2138:op")
 		claims["iss"] = "https://other.example"
-		testValidClaims(t, mode, claims)
+		testInvalidClaims(t, mode, claims, "iss")
 	})
 
-	t.Run("configured issuer mismatch", func(t *testing.T) {
-		token := mode.sign(t, conformantClaims("st2138:op"))
-		_, err := mode.validator(t, func(opts *JwtValidationOptions) {
-			opts.Issuer = "https://other.example"
-		}).validateJwt(token)
-		requireJWTError(t, err, "issuer")
+	t.Run("empty, but present iss", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["iss"] = ""
+		testInvalidClaims(t, mode, claims, "iss")
 	})
 
-	t.Run("unconfigured audience", func(t *testing.T) {
+	t.Run("audience mismatch", func(t *testing.T) {
 		claims := conformantClaims("st2138:op")
 		claims["aud"] = "some-other-audience"
+		testInvalidClaims(t, mode, claims, "aud")
+	})
+
+	t.Run("empty, but present aud", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = ""
+		testInvalidClaims(t, mode, claims, "aud")
+	})
+
+	t.Run("empty audience array", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = []string{}
+		testInvalidClaims(t, mode, claims, "aud")
+	})
+
+	t.Run("audience array with a match", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = []string{"some-other-audience", testAudience}
 		testValidClaims(t, mode, claims)
 	})
 
-	t.Run("configured audience mismatch", func(t *testing.T) {
-		token := mode.sign(t, conformantClaims("st2138:op"))
+	t.Run("audience array without a match", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = []string{"some-other-audience", "another-audience"}
+		testInvalidClaims(t, mode, claims, "audience")
+	})
+
+	// validateWithAudience validates a token whose aud is tokenAud against the
+	// expected audiences and match mode.
+	validateWithAudience := func(t *testing.T, tokenAud any, match AudienceMatch, expected ...string) error {
+		t.Helper()
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = tokenAud
 		_, err := mode.validator(t, func(opts *JwtValidationOptions) {
-			opts.Audience = "other-audience"
-		}).validateJwt(token)
-		requireJWTError(t, err, "audience")
+			opts.Audience = expected
+			opts.AudienceMatch = match
+		}).validateJwt(mode.sign(t, claims))
+		return err
+	}
+
+	t.Run("any of several expected audiences", func(t *testing.T) {
+		if err := validateWithAudience(t, "aud-b", AudienceMatchAny, "aud-a", "aud-b"); err != nil {
+			t.Fatalf("validateJwt() error = %v", err)
+		}
+		if err := validateWithAudience(t, "aud-c", AudienceMatchAny, "aud-a", "aud-b"); err == nil {
+			t.Fatal("validateJwt() error = nil, want an audience mismatch")
+		}
+	})
+
+	t.Run("all expected audiences", func(t *testing.T) {
+		if err := validateWithAudience(t, []string{"aud-a", "aud-b", "aud-c"}, AudienceMatchAll, "aud-a", "aud-b"); err != nil {
+			t.Fatalf("validateJwt() error = %v", err)
+		}
+		if err := validateWithAudience(t, []string{"aud-a", "aud-c"}, AudienceMatchAll, "aud-a", "aud-b"); err == nil {
+			t.Fatal("validateJwt() error = nil, want a missing audience")
+		}
+		if err := validateWithAudience(t, "aud-a", AudienceMatchAll, "aud-a", "aud-b"); err == nil {
+			t.Fatal("validateJwt() error = nil, want a missing audience")
+		}
 	})
 
 	// A zero date is the Unix epoch. Decoding numbers as json.Number keeps it
@@ -731,6 +810,14 @@ func testCatenaClaims(t *testing.T, mode jwtTestMode) {
 	}
 }
 
+func TestRequiredClaims(t *testing.T) {
+	// exp, nbf, and iat are also enforced by parser options. They must stay in
+	// the list so the full required set is readable in one place.
+	if !slices.Equal(requiredClaims, wantRequiredClaims) {
+		t.Fatalf("requiredClaims = %v, want %v", requiredClaims, wantRequiredClaims)
+	}
+}
+
 func TestJwtValidator_validateJwt(t *testing.T) {
 	pretendString := "ThisIsNotARealTokenButWeCanPretend"
 	t.Run("success", func(t *testing.T) {
@@ -792,7 +879,7 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 		validator := &jwtValidator{
 			options: JwtValidationOptions{
 				AllowedAlgs: []string{jwt.SigningMethodHS256.Alg()},
-				Audience:    "aud-a",
+				Audience:    []string{"aud-a"},
 				Issuer:      "issuer-a",
 				Leeway:      10,
 			},
@@ -800,7 +887,7 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 				if tokenString != pretendString {
 					t.Fatalf("validateFn got tokenString = %q, want %q", tokenString, pretendString)
 				}
-				// valid methods, exp, nbf, iat, JSON numbers, plus issuer, audience, and leeway.
+				// valid methods, exp, nbf, iat, JSON numbers, issuer, audience, and leeway.
 				if len(parseOptions) != 8 {
 					t.Fatalf("validateFn got %d parseOptions, want 8", len(parseOptions))
 				}

@@ -129,11 +129,9 @@ func newTestServer(t *testing.T, authzEnabled bool) *server {
 	srv, err := NewServer(ServerOptions{
 		MaxConnections: 100,
 		AuthzEnabled:   authzEnabled,
-		JwtOptions: JwtValidationOptions{
-			// Signature verification is off so tests can use unsigned tokens.
-			// Required-claim checks still run.
-			InsecureSkipSignatureValidation: true,
-		},
+		// Signature verification is off so tests can use unsigned tokens.
+		// Required-claim, issuer, and audience checks still run.
+		JwtOptions: testJwtOptions(),
 	})
 	if err != nil {
 		t.Fatalf("NewServer() error = %v", err)
@@ -208,6 +206,59 @@ func TestServer_IsDev(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNewServer_AuthzRequiresIssuerAndAudience(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*JwtValidationOptions)
+		want   string
+	}{
+		{"missing issuer", func(o *JwtValidationOptions) { o.Issuer = "" }, "JwtOptions.Issuer"},
+		{"blank issuer", func(o *JwtValidationOptions) { o.Issuer = "  " }, "JwtOptions.Issuer"},
+		{"missing audience", func(o *JwtValidationOptions) { o.Audience = nil }, "JwtOptions.Audience"},
+		{"empty audience entry", func(o *JwtValidationOptions) { o.Audience = []string{testAudience, ""} }, "JwtOptions.Audience"},
+		{"unknown audience match", func(o *JwtValidationOptions) { o.AudienceMatch = "some" }, "audience match"},
+	}
+	// Skipping signature validation does not excuse a missing issuer or audience.
+	for _, insecure := range []bool{true, false} {
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("%s insecure=%v", tc.name, insecure), func(t *testing.T) {
+				opts := testJwtOptions()
+				opts.InsecureSkipSignatureValidation = insecure
+				tc.mutate(&opts)
+
+				srv, err := NewServer(ServerOptions{AuthzEnabled: true, JwtOptions: opts})
+				if err == nil {
+					t.Fatalf("NewServer() = %v, want an error", srv)
+				}
+				if !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("NewServer() error = %v, want it to mention %q", err, tc.want)
+				}
+			})
+		}
+	}
+
+	t.Run("both missing are both reported", func(t *testing.T) {
+		_, err := NewServer(ServerOptions{
+			AuthzEnabled: true,
+			JwtOptions:   JwtValidationOptions{InsecureSkipSignatureValidation: true},
+		})
+		if err == nil {
+			t.Fatal("NewServer() error = nil, want an error")
+		}
+		for _, field := range []string{"JwtOptions.Issuer", "JwtOptions.Audience"} {
+			if !strings.Contains(err.Error(), field) {
+				t.Errorf("NewServer() error = %v, want it to mention %q", err, field)
+			}
+		}
+	})
+
+	t.Run("not required when authz is disabled", func(t *testing.T) {
+		if _, err := NewServer(ServerOptions{AuthzEnabled: false}); err != nil {
+			t.Fatalf("NewServer() error = %v", err)
+		}
+	})
 }
 
 func TestServer_ParseToken(t *testing.T) {
@@ -294,9 +345,7 @@ func TestServer_ParseToken(t *testing.T) {
 			MaxConnections: 100,
 			AuthzEnabled:   true,
 			Logger:         log,
-			JwtOptions: JwtValidationOptions{
-				InsecureSkipSignatureValidation: true,
-			},
+			JwtOptions:     testJwtOptions(),
 		})
 		if err != nil {
 			t.Fatalf("NewServer() error = %v", err)

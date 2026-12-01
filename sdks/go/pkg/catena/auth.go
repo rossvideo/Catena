@@ -408,10 +408,10 @@ func (v *jwtValidator) validateJwt(tokenString string) (*jwt.Token, error) {
 // aud must match either all of the expected audiences, or any one of them,
 // depending on the configured AudienceMatch option.
 func (v *jwtValidator) audienceOption() jwt.ParserOption {
-	if v.options.AudienceMatch == AudienceMatchAll {
-		return jwt.WithAllAudiences(v.options.Audience...)
+	if v.options.AudienceMatch == AudienceMatchAny {
+		return jwt.WithAudience(v.options.Audience...)
 	}
-	return jwt.WithAudience(v.options.Audience...)
+	return jwt.WithAllAudiences(v.options.Audience...)
 }
 
 // enforceRequiredClaims runs after the parser options in validateJwt have
