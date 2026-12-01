@@ -44,8 +44,11 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"time"
 
 	"github.com/dlclark/regexp2"
+
+	"github.com/rossvideo/catena/sdks/go/pkg/st2138"
 )
 
 var (
@@ -72,6 +75,47 @@ func ValidateSlotString(slot string) (uint16, StatusResult) {
 		return 0, StatusWithCode(StatusCodeInvalidArgument, fmt.Sprintf("invalid slot string: %s", slot))
 	}
 	return ValidateSlot(uint32(slotInt))
+}
+
+// ValidateRequestStart parses the value of the Request-Start metadata: a
+// non-negative base-10 integer of milliseconds since the Unix epoch. It returns
+// the corresponding time and Ok, or the zero time and
+// StatusCodeInvalidArgument when the value is empty, non-numeric, overflows
+// int64, or is negative.
+func ValidateRequestStart(value string) (time.Time, StatusResult) {
+	if value == "" {
+		return time.Time{}, StatusWithCode(StatusCodeInvalidArgument, "request-start is required")
+	}
+
+	millis, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return time.Time{}, StatusWithCode(StatusCodeInvalidArgument, fmt.Sprintf("invalid request-start: %s", value))
+	}
+	if millis < 0 {
+		return time.Time{}, StatusWithCode(StatusCodeInvalidArgument, fmt.Sprintf("request-start must not be negative: %s", value))
+	}
+	return time.UnixMilli(millis), StatusWithCode(StatusCodeOk, "")
+}
+
+// ValidateDetailLevel reports whether level is a defined DetailLevel value.
+// Values such as UNSET are valid and are returned unchanged by the caller.
+func ValidateDetailLevel(level st2138.DetailLevel) StatusResult {
+	if !st2138.IsValidDetailLevel(level) {
+		return StatusWithCode(StatusCodeInvalidArgument, fmt.Sprintf("invalid detail level: %d", int32(level)))
+	}
+	return StatusWithCode(StatusCodeOk, "")
+}
+
+// ValidateDetailLevelString parses s as a detail level name (e.g. "MINIMAL") or
+// integer (e.g. "2") and validates it, for use with the REST Detail-Level
+// header. On error the returned DetailLevel is the zero value, mirroring
+// ValidateSlotString.
+func ValidateDetailLevelString(s string) (st2138.DetailLevel, StatusResult) {
+	level, err := st2138.ParseDetailLevel(s)
+	if err != nil {
+		return 0, StatusWithCode(StatusCodeInvalidArgument, fmt.Sprintf("invalid detail level string: %s", s))
+	}
+	return level, StatusWithCode(StatusCodeOk, "")
 }
 
 // ValidateFqoid reports whether fqoid matches fqoidPattern. An empty string is
