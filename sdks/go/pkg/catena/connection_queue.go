@@ -86,17 +86,16 @@ func (r ConnectionCloseReason) String() string {
 // The queue closes Done when the connection must end, either because the
 // server is shutting down or because its token expired. A transport must end
 // its stream when Done closes. It may read CloseReason after that to choose
-// the status it returns. Done stays open until the next expiry sweep, so a
-// transport must also drop a buffered update when EffectiveExpiryPassed
-// reports that the queue clock is at or past the token's effective expiry.
-// Once the queue removes the connection, it sends no further updates to it.
+// the status it returns. An update counts as sent once the queue puts it on
+// Updates, so the transport writes whatever it reads from Updates without
+// re-checking the token. The queue stops queueing updates to a connection once
+// its expiry passes or it starts closing.
 type Connection struct {
 	ID             int
 	Updates        chan *protos.PushUpdates
 	Done           chan struct{}
 	HandlerContext HandlerContext
 	owner          Transport
-	queue          *connectionQueue
 	expiry         time.Time
 	closeReason    ConnectionCloseReason
 }
@@ -146,23 +145,9 @@ func expiryReached(expiry, now time.Time) bool {
 
 // expiredAtWithMutexHeld reports whether now is at or past the connection's
 // effective expiry. A zero expiry never expires. The caller must hold cq.mu,
-// which guards c.expiry. Use EffectiveExpiryPassed when cq.mu is not held.
+// which guards c.expiry.
 func (c *Connection) expiredAtWithMutexHeld(now time.Time) bool {
 	return expiryReached(c.expiry, now)
-}
-
-// EffectiveExpiryPassed reports whether the queue clock is at or past this
-// connection's effective token expiry. A zero expiry never expires, and a
-// connection the queue did not create reports false. Done stays open until
-// the next sweep, so a transport must consult this before writing a buffered
-// update.
-func (c *Connection) EffectiveExpiryPassed() bool {
-	if c.queue == nil {
-		return false
-	}
-	c.queue.mu.Lock()
-	defer c.queue.mu.Unlock()
-	return c.expiredAtWithMutexHeld(c.queue.now())
 }
 
 // recordCloseReason records reason if the connection is not already closing.
@@ -313,7 +298,6 @@ func (cq *connectionQueue) registerOwnedConnection(owner Transport, handlerConte
 		Done:           make(chan struct{}),
 		HandlerContext: handlerContext,
 		owner:          owner,
-		queue:          cq,
 	}
 	cq.connections[cq.nextConnID] = conn
 	cq.setConnectionExpiryWithMutexHeld(conn, expiry)

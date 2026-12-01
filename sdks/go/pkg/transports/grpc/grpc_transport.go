@@ -605,9 +605,7 @@ func (s *catenaService) UpdateSubscriptions(req *protos.UpdateSubscriptionsPaylo
 // connection down (Unavailable, "server shutting down"), or the connection's
 // token expires (Unauthenticated, "JWS token expired"). A token whose
 // effective expiry has already passed is rejected at registration and the
-// stream is not opened. A buffered update is not sent once that expiry has
-// passed, even while Done is still open waiting for the next sweep, which
-// then ends the stream.
+// stream is not opened.
 func (s *catenaService) Connect(req *protos.ConnectPayload, stream grpc.ServerStreamingServer[protos.PushUpdates]) error {
 	// Register this connection with the runtime using this transport as owner.
 	// Owner association allows targeted cleanup (ShutdownTransportConnections(owner))
@@ -625,37 +623,19 @@ func (s *catenaService) Connect(req *protos.ConnectPayload, stream grpc.ServerSt
 	// Listen for updates and client disconnect
 	ctx := stream.Context()
 
-	closeStream := func() error {
-		if conn.CloseReason() == catena.CloseReasonExpired {
-			s.transport.log.Info("gRPC connection closed", "connID", conn.ID, "reason", catena.CloseReasonExpired)
-			return status.Error(codes.Unauthenticated, jwsTokenExpiredMessage)
-		}
-		s.transport.log.Info("gRPC connection shut down by server", "connID", conn.ID, "reason", conn.CloseReason())
-		return status.Error(codes.Unavailable, "server shutting down")
-	}
-
 	for {
 		select {
 		case <-ctx.Done():
 			s.transport.log.Info("gRPC client disconnected", "connID", conn.ID)
 			return ctx.Err()
 		case <-conn.Done:
-			return closeStream()
+			if conn.CloseReason() == catena.CloseReasonExpired {
+				s.transport.log.Info("gRPC connection closed", "connID", conn.ID, "reason", catena.CloseReasonExpired)
+				return status.Error(codes.Unauthenticated, jwsTokenExpiredMessage)
+			}
+			s.transport.log.Info("gRPC connection shut down by server", "connID", conn.ID, "reason", conn.CloseReason())
+			return status.Error(codes.Unavailable, "server shutting down")
 		case update := <-conn.Updates:
-
-			// Drop buffered updates that arrive after Done has closed.
-			select {
-			case <-conn.Done:
-				return closeStream()
-			default:
-			}
-
-			// Drop the update if the effective expiry has passed. The responsibility
-			// for handling the expiry is on the sweeper
-			if conn.EffectiveExpiryPassed() {
-				continue
-			}
-
 			if err := stream.Send(update); err != nil {
 				s.transport.log.Error("failed to send update", "connID", conn.ID, "error", err)
 				return err
