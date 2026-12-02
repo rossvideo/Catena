@@ -782,8 +782,7 @@ func testCatenaClaims(t *testing.T, mode jwtTestMode) {
 		}
 	})
 
-	// A zero date is the Unix epoch. Decoding numbers as json.Number keeps it
-	// from being read as a missing claim.
+	// A zero date is the Unix epoch.
 	t.Run("nbf of zero", func(t *testing.T) {
 		claims := conformantClaims("st2138:op")
 		claims["nbf"] = float64(0)
@@ -842,6 +841,18 @@ func testCatenaClaims(t *testing.T, mode jwtTestMode) {
 				return
 			}
 			requireJWTError(t, err, tc.wantErr)
+		})
+	}
+
+	for _, claim := range []string{"exp", "nbf", "iat"} {
+		t.Run(claim+" overflow", func(t *testing.T) {
+			claims := conformantClaims("st2138:op")
+			claims[claim] = float64(1 << 64)
+			testInvalidClaims(t, mode, claims, claim)
+
+			claims = conformantClaims("st2138:op")
+			claims[claim] = float64(-1 << 64)
+			testInvalidClaims(t, mode, claims, claim)
 		})
 	}
 }
@@ -923,9 +934,9 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 				if tokenString != pretendString {
 					t.Fatalf("validateFn got tokenString = %q, want %q", tokenString, pretendString)
 				}
-				// valid methods, exp, nbf, iat, JSON numbers, issuer, audience, and leeway.
-				if len(parseOptions) != 8 {
-					t.Fatalf("validateFn got %d parseOptions, want 8", len(parseOptions))
+				// valid methods, exp, nbf, iat, issuer, audience, and leeway.
+				if len(parseOptions) != 7 {
+					t.Fatalf("validateFn got %d parseOptions, want 7", len(parseOptions))
 				}
 				return &jwt.Token{Claims: claims}, nil
 			},

@@ -375,7 +375,6 @@ func (v *jwtValidator) validateJwt(tokenString string) (*jwt.Token, error) {
 	// by the jwt library.
 	parseOptions := []jwt.ParserOption{
 		jwt.WithValidMethods(v.signingMethods()),
-		jwt.WithJSONNumber(),
 		jwt.WithExpirationRequired(),
 		jwt.WithNotBeforeRequired(),
 		jwt.WithIssuedAt(),
@@ -450,6 +449,21 @@ func enforceRequiredClaims(token *jwt.Token) error {
 		}
 		if value == "" && claim != "scope" {
 			return fmt.Errorf("invalid claim %s: empty", claim)
+		}
+	}
+	// TODO: The jwt library currently has an overflow hole in the claims validation,
+	// this is a temporary fix to prevent overflows. Remove this once the library is fixed.
+	// Platform dependent overflow handling can cause the library to reject a claim before our
+	// check does, resulting in a different error message.
+	for _, claim := range []string{"exp", "nbf", "iat"} {
+		raw := claims[claim]
+		value, isFloat := raw.(float64)
+		if !isFloat {
+			return fmt.Errorf("invalid claim %s: expected float64", claim)
+		}
+		// MaxInt64 rounds to 2^63 in a float comparison, so use >=.
+		if value < math.MinInt64 || value >= math.MaxInt64 {
+			return fmt.Errorf("invalid claim %s: overflows int64", claim)
 		}
 	}
 	return nil
