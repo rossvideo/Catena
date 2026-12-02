@@ -1810,6 +1810,7 @@ func TestTransport_GetPopulatedSlots_RuntimeError(t *testing.T) {
 	}
 }
 
+// The access route serves two operations: GET is RefreshToken, and POST is the unimplemented RevokeAcces endpoint
 func TestTransport_HandleAccess(t *testing.T) {
 	const path = "/st2138-api/v1/access"
 
@@ -1974,6 +1975,8 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 		assertBodyNotContains(t, rec, "connected")
 	})
 
+	// The 200 header is already sent when the body write fails, so the handler
+	// can only log the failure.
 	t.Run("encode error is tolerated", func(t *testing.T) {
 		transport, runtime := makeTestTransport(t)
 		runtime.RefreshTokenFn = func(catena.TransportContext, string) (catena.RefreshTokenResult, catena.StatusResult) {
@@ -1991,10 +1994,9 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 		}
 	})
 
-	// With authorization disabled the server validates no token and no stream
-	// ever expires, so a refresh always reports connected with no expiry. It
-	// must never report connected false, which would make a compliant client
-	// reconnect in a loop. No stream is open here, the strictest case.
+	// With authorization disabled the server validates that no token and no stream ever expires
+	// so a refresh always reports connected with no expiry. It must never report connected false,
+	// which would make a compliant client reconnect in a loop.
 	t.Run("authorization disabled reports connected with no expiry", func(t *testing.T) {
 		transport, _ := newTransportWithServer(t, catena.ServerOptions{AuthzEnabled: false})
 
@@ -2036,6 +2038,8 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 	// This test is meant to be run with -race, from the sdks/go directory:
 	// go test -race -count=1 -v -run 'TestTransport_HandleRefreshToken/extends_stream_while_unrefreshed_stream_expires' ./pkg/transports/rest/
 	t.Run("extends stream while unrefreshed stream expires", func(t *testing.T) {
+		// Dev mode keeps the "JWS token expired" text in the SSE error event, which
+		// production mode would replace with a generic message.
 		transport, built := newTransportWithServer(t, catena.ServerOptions{
 			AuthzEnabled: true,
 			IsDev:        true,
@@ -2044,6 +2048,8 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 			},
 		})
 
+		// The JWT library truncates exp to whole seconds by default, which would
+		// make a sub-second expiry round to already expired. Keeping millisecond precision.
 		prevPrecision := jwt.TimePrecision
 		jwt.TimePrecision = time.Millisecond
 		t.Cleanup(func() { jwt.TimePrecision = prevPrecision })
@@ -2070,6 +2076,7 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 			cancel context.CancelFunc
 			done   chan struct{}
 		}
+
 		openStream := func(sid string) *stream {
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)

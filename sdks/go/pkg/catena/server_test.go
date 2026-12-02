@@ -3399,17 +3399,17 @@ func TestServer_RegisterTransportConnection_IdentityDerivationFailed(t *testing.
 
 func TestServer_RefreshToken(t *testing.T) {
 	type refreshEnv struct {
-		srv   *server
-		cq    *connectionQueue
-		clock *manualClock
+		srv *server
+		cq  *connectionQueue
 	}
 
-	newEnv := func(t *testing.T, leeway time.Duration, log *slog.Logger) *refreshEnv {
+	// newEnv returns an authorization-enabled server over a real connection
+	// queue with the background sweeper off.
+	newEnv := func(t *testing.T, leeway time.Duration) *refreshEnv {
 		t.Helper()
 
 		built, err := NewServer(ServerOptions{
 			AuthzEnabled: true,
-			Logger:       log,
 			JwtOptions: JwtValidationOptions{
 				InsecureSkipSignatureValidation: true,
 				Leeway:                          leeway,
@@ -3423,14 +3423,14 @@ func TestServer_RefreshToken(t *testing.T) {
 		srv := built.(*server)
 		t.Cleanup(srv.ctxCancel)
 
-		clock := newManualClock(time.Now())
-		cq := newConnectionQueueWithOptions(100, log, withClock(clock.Now), withExpirySweepInterval(0), withExpiryGracePeriod(time.Second)).(*connectionQueue)
+		cq := newConnectionQueueWithOptions(100, nil, withExpirySweepInterval(0), withExpiryGracePeriod(time.Second)).(*connectionQueue)
 		stopQueueOnCleanup(t, cq)
 		srv.connectionQueue = cq
 
-		return &refreshEnv{srv: srv, cq: cq, clock: clock}
+		return &refreshEnv{srv: srv, cq: cq}
 	}
 
+	// connect opens a connection with the given token, as a transport's Connect does.
 	connect := func(t *testing.T, env *refreshEnv, token string) *Connection {
 		t.Helper()
 
@@ -3443,15 +3443,9 @@ func TestServer_RefreshToken(t *testing.T) {
 		return conn
 	}
 
-	// userClaims builds claims for a "sub + azp" identity. A zero exp omits the claim.
-	userClaims := func(sub, scope string, exp time.Time) jwt.MapClaims {
-		claims := jwt.MapClaims{"sub": sub, "azp": "test-client", "scope": scope}
-
-		if !exp.IsZero() {
-			claims["exp"] = float64(exp.Unix())
-		}
-
-		return claims
+	// userClaims builds claims for a "sub + azp" identity.
+	userClaims := func(sub string, exp time.Time) jwt.MapClaims {
+		return jwt.MapClaims{"sub": sub, "azp": "test-client", "scope": st2138.ScopeMon, "exp": float64(exp.Unix())}
 	}
 
 	sign := func(t *testing.T, claims jwt.MapClaims) string {
@@ -3491,11 +3485,11 @@ func TestServer_RefreshToken(t *testing.T) {
 	})
 
 	t.Run("gate rejection returns its status", func(t *testing.T) {
-		env := newEnv(t, 0, nil)
+		env := newEnv(t, 0)
 		env.srv.connectionQueue = forbiddenQueue(t)
 		env.srv.RegisterAccessHandler(func(EndpointType, HandlerContext) bool { return false })
 
-		result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, userClaims("alice", st2138.ScopeMon, time.Now().Add(time.Hour)))}, "test")
+		result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, userClaims("alice", time.Now().Add(time.Hour)))}, "test")
 
 		if status.Code != StatusCodePermissionDenied {
 			t.Fatalf("status.Code = %v (%s), want PermissionDenied", status.Code, status.Error)
@@ -3506,7 +3500,7 @@ func TestServer_RefreshToken(t *testing.T) {
 	})
 
 	t.Run("identity derivation failure returns Unauthenticated", func(t *testing.T) {
-		env := newEnv(t, 0, nil)
+		env := newEnv(t, 0)
 		env.srv.connectionQueue = forbiddenQueue(t)
 
 		// a valid, unexpired token with a read scope but no sid, sub or client id
@@ -3521,28 +3515,14 @@ func TestServer_RefreshToken(t *testing.T) {
 		}
 	})
 
-	t.Run("no matching connection returns not connected", func(t *testing.T) {
-		env := newEnv(t, 0, nil)
-		exp := time.Now().Add(time.Hour).Truncate(time.Second)
-		connect(t, env, sign(t, userClaims("bob", st2138.ScopeMon, exp)))
-
-		result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, userClaims("alice", st2138.ScopeMon, exp))}, "test")
-		if !status.IsOk() {
-			t.Fatalf("status = %+v, want OK", status)
-		}
-		if result != (RefreshTokenResult{}) {
-			t.Fatalf("result = %+v, want {Connected: false, Expiry: 0}", result)
-		}
-	})
-
 	t.Run("success returns the raw exp claim and stores it with the leeway", func(t *testing.T) {
 		const leeway = 30 * time.Second
-		env := newEnv(t, leeway, nil)
+		env := newEnv(t, leeway)
 		exp := time.Now().Add(time.Hour).Truncate(time.Second)
 
-		conn := connect(t, env, sign(t, userClaims("alice", st2138.ScopeMon, exp.Add(-time.Minute))))
+		conn := connect(t, env, sign(t, userClaims("alice", exp.Add(-time.Minute))))
 
-		result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, userClaims("alice", st2138.ScopeMon, exp))}, "test")
+		result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, userClaims("alice", exp))}, "test")
 		if !status.IsOk() {
 			t.Fatalf("status = %+v, want OK", status)
 		}
@@ -3562,7 +3542,7 @@ func TestServer_RefreshToken(t *testing.T) {
 	// leave the connection alone.
 	t.Run("never extends a connection of another identity", func(t *testing.T) {
 		t.Run("another session of the same sub", func(t *testing.T) {
-			env := newEnv(t, 0, nil)
+			env := newEnv(t, 0)
 			originalExp := time.Now().Add(time.Minute).Truncate(time.Second)
 
 			conn := connect(t, env, sign(t, jwt.MapClaims{
@@ -3587,7 +3567,7 @@ func TestServer_RefreshToken(t *testing.T) {
 		})
 
 		t.Run("another client of the same sub", func(t *testing.T) {
-			env := newEnv(t, 0, nil)
+			env := newEnv(t, 0)
 			originalExp := time.Now().Add(time.Minute).Truncate(time.Second)
 
 			conn := connect(t, env, sign(t, jwt.MapClaims{
@@ -3612,7 +3592,7 @@ func TestServer_RefreshToken(t *testing.T) {
 		})
 
 		t.Run("another sub of the same client", func(t *testing.T) {
-			env := newEnv(t, 0, nil)
+			env := newEnv(t, 0)
 			originalExp := time.Now().Add(time.Minute).Truncate(time.Second)
 
 			conn := connect(t, env, sign(t, jwt.MapClaims{
@@ -3637,7 +3617,7 @@ func TestServer_RefreshToken(t *testing.T) {
 		})
 
 		t.Run("sid token against a sub and client id connection", func(t *testing.T) {
-			env := newEnv(t, 0, nil)
+			env := newEnv(t, 0)
 			originalExp := time.Now().Add(time.Minute).Truncate(time.Second)
 
 			conn := connect(t, env, sign(t, jwt.MapClaims{

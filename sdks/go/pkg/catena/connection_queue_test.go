@@ -989,6 +989,8 @@ func TestConnectionQueue_SetConnectionExpiry(t *testing.T) {
 	})
 }
 
+// refreshConnections moves every live connection of one identity to a new
+// expiry and replaces its token and scopes. It returns how many it refreshed.
 func TestConnectionQueue_RefreshConnections(t *testing.T) {
 	start := time.Date(2026, time.November, 25, 12, 0, 0, 0, time.UTC)
 	identityA := connectionIdentity{sid: "session-a"}
@@ -1028,7 +1030,7 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 		return conn
 	}
 
-	// scopesOf returns the connection's read and write scope names, sorted.
+	// getTokenAndScopes returns the connection's token and its read and write scope names, sorted
 	getTokenAndScopes := func(cq *connectionQueue, conn *Connection) (token *jwt.Token, read, write []string) {
 		cq.mu.Lock()
 		defer cq.mu.Unlock()
@@ -1049,9 +1051,7 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 	assertUnchanged := func(t *testing.T, cq *connectionQueue, conn *Connection, wantExpiry time.Time) {
 		t.Helper()
 
-		cq.mu.Lock()
-		expiry := conn.expiry
-		cq.mu.Unlock()
+		expiry := cq.getConnectionExpiry(conn)
 		token, read, write := getTokenAndScopes(cq, conn)
 
 		if !expiry.Equal(wantExpiry) {
@@ -1073,6 +1073,8 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 
 	t.Run("refreshes matching connections", func(t *testing.T) {
 		cq, clock := newQueue(t)
+		// Two connections share identityA. The third belongs to identityB and
+		// must come through the refresh untouched.
 		first := register(t, cq, identityA, clock.Now().Add(time.Minute))
 		second := register(t, cq, identityA, clock.Now().Add(2*time.Minute))
 		otherExpiry := clock.Now().Add(3 * time.Minute)
@@ -1083,12 +1085,7 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 			t.Fatalf("refreshConnections = %d, want 2", got)
 		}
 		for i, conn := range []*Connection{first, second} {
-
-			cq.mu.Lock()
-			expiry := conn.expiry
-			cq.mu.Unlock()
-
-			if !expiry.Equal(newExpiry) {
+			if expiry := cq.getConnectionExpiry(conn); !expiry.Equal(newExpiry) {
 				t.Errorf("connection %d expiry = %v, want %v", i, expiry, newExpiry)
 			}
 
@@ -1106,6 +1103,8 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 		assertUnchanged(t, cq, other, otherExpiry)
 	})
 
+	// The next five subtests are the refreshes that must be refused. Each expects
+	// zero matches and the connection left exactly as it registered.
 	t.Run("returns zero for an empty identity", func(t *testing.T) {
 		cq, clock := newQueue(t)
 
@@ -1207,8 +1206,8 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 	// The tests below are meant to be run with -race:
 	// go test -race -count=1 -v -run 'TestConnectionQueue_RefreshConnections/Test_Race_Conditions' ./pkg/catena/
 	t.Run("Test Race Conditions", func(t *testing.T) {
-		// A refresh arrives at the moment the connection's token expires. A broadcast update runs at the same time
-		// and replaces the connection's token and scopes while the refresh is processing.
+		// A refresh arrives at the moment the sweep finds the connection expired. A broadcast runs at the same time
+		// and reads the connection's scopes while the refresh may be replacing them.
 		t.Run("refresh racing with the sweep", func(t *testing.T) {
 			update := &protos.PushUpdates{
 				Kind: &protos.PushUpdates_Value{Value: &protos.PushUpdates_PushValue{Oid: "test/param"}},

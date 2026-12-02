@@ -2375,6 +2375,10 @@ func TestTransport_RefreshToken(t *testing.T) {
 		})
 	})
 
+	// End to end over a real server. Two Connect streams open with tokens that share a short expiry
+	// and only stream A is refreshed. Stream B ends with a token-expired error. Stream A outlives the
+	// original expiry and still receives broadcast updates
+	//
 	// This test is meant to be run with -race, from the sdks/go directory:
 	// go test -race -count=1 -v -run 'TestTransport_RefreshToken/extends_stream_while_unrefreshed_stream_expires' ./pkg/transports/grpc/
 	t.Run("extends stream while unrefreshed stream expires", func(t *testing.T) {
@@ -2415,6 +2419,8 @@ func TestTransport_RefreshToken(t *testing.T) {
 			updates chan *protos.PushUpdates
 			errCh   chan error
 		}
+		// openStream opens a Connect stream for the session and forwards whatever
+		// it receives, including the error that ends it, to the returned channels.
 		openStream := func(sid string) *streamEvents {
 			streamCtx, cancel := context.WithCancel(metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", tokenString(sid, origExp))))
 			t.Cleanup(cancel)
@@ -2458,7 +2464,7 @@ func TestTransport_RefreshToken(t *testing.T) {
 			t.Errorf("expected exp %d, got %d", newExp.Unix(), resp.GetExp())
 		}
 
-		// Stream B is never refreshed
+		// Stream B is never refreshed, so it must end with a token-expired error.
 		select {
 		case recvErr := <-streamB.errCh:
 			st, ok := status.FromError(recvErr)
@@ -2485,6 +2491,8 @@ func TestTransport_RefreshToken(t *testing.T) {
 		const oid = "refresh/after-expiry"
 		server.BroadcastUpdate(0, oid, int32(42), st2138.ScopeMon)
 
+		// Wait for the broadcast to reach stream A
+		// Skips any message that is not the broadcast
 		deadline := time.After(2 * time.Second)
 		for {
 			select {
