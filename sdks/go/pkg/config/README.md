@@ -334,12 +334,15 @@ When authorization is enabled, an access token is rejected unless it carries `is
 
 `exp` must not have passed, `nbf` must have been reached, and `iat` must not be in the future. `JwtValidationOptions.Leeway` applies to all three.
 
-`--jwt-issuer` and `--jwt-audience` compare `iss` and `aud` with those values when they are set. When they are left empty, the claims still have to be present.
+When authorization is enabled, `NewServer` validates the `JwtValidationOptions` and returns an error unless `--jwt-issuer` and at least one `--jwt-audience` are set. The error names the missing field. Neither has a sensible default, and therefore must be set manually. This also applies with `--jwt-insecure-skip-signature-validation`. It does not apply with `--authz=false`, where no token is checked.
 
-`--jwt-insecure-skip-signature-validation` turns off signature verification only. Time checks and the required-claim checks stay on.
+`iss` must equal the issuer set with `--jwt-issuer`. `aud` may be a string or an array of strings, and an empty string or empty array counts as missing. `--jwt-audience` takes a comma-separated list. By default a token passes when its `aud` contains all of the listed audiences. Set `--jwt-audience-match=any` to require only one of the listed audience to match.
+
+`--jwt-insecure-skip-signature-validation` turns off signature verification only. Time checks, the issuer and audience comparison, and the required-claim checks stay on.
 
 - `PREFIX_JWT_ISSUER` <-> `--jwt-issuer`
-- `PREFIX_JWT_AUDIENCE` <-> `--jwt-audience`
+- `PREFIX_JWT_AUDIENCE` <-> `--jwt-audience` (comma-separated)
+- `PREFIX_JWT_AUDIENCE_MATCH` <-> `--jwt-audience-match` (`any` or `all`; default `all`)
 - `PREFIX_JWT_INSECURE_SKIP_SIGNATURE_VALIDATION` <-> `--jwt-insecure-skip-signature-validation`
 - `PREFIX_JWT_STARTUP_RETRY_MAX_ELAPSED` <--> `jwt-startup-retry-max-elapsed`
 

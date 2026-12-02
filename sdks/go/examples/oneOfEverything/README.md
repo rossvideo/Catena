@@ -26,13 +26,17 @@ The **Authorize** button offers three ways to send a bearer token. A leading `Be
 
 ## Authorization without Keycloak
 
-Signature validation stays on unless you pass `--jwt-insecure-skip-signature-validation`. That flag turns off the signature check only. The server still requires every claim listed above, and still rejects a token whose `exp`, `nbf`, or `iat` is outside the allowed window. To run the example without Keycloak, pass that flag:
+Signature validation stays on unless you pass `--jwt-insecure-skip-signature-validation`. That flag turns off the signature check only. The server still requires every claim listed above, compares `iss` and `aud` with the configured values, and still rejects a token whose `exp`, `nbf`, or `iat` is outside the allowed window.
+
+Authorization needs an issuer and an audience even when the signature check is off, and the server will not start without them. To run the example without Keycloak, pass both along with that flag. The page fills `iss` and `aud` in the Claims menu from these values:
 
 ```bash
-go run . --use-rest --jwt-insecure-skip-signature-validation
+go run . --use-rest --jwt-insecure-skip-signature-validation --jwt-issuer=catena-demo --jwt-audience=catena-demo
 ```
 
 In the page, open **Authorize**, set the scopes and claims you want, and choose **Generate unsigned**. An empty claim is left out of the token. The token is applied for this browser tab.
+
+`--jwt-audience` takes a comma-separated list. A token passes when its `aud` contains all of them, or any one of them with `--jwt-audience-match=any`. In the Claims menu, list several audiences in the `aud` field separated by commas to send an array.
 
 ## Sign in with Keycloak
 
@@ -48,12 +52,12 @@ A default Keycloak access token includes `jti`, `azp`, and `sid`. It does not in
 - Claim JSON Type: long
 - Add to access token: on
 
-If you set `--jwt-audience`, it must match the token's `aud`. Leave it unset to accept whatever audience the realm issues.
+The server also requires `--jwt-audience`, and the token's `aud` must contain it. Keycloak's default `aud` is `account`.
 
 Start the example:
 
 ```bash
-go run . --use-rest --jwt-issuer=https://keycloak.example.com/realms/catena
+go run . --use-rest --jwt-issuer=https://keycloak.example.com/realms/catena --jwt-audience=account
 ```
 
 Open http://localhost:9080/. Requests fail until you have a valid token.
