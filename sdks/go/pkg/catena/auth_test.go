@@ -638,6 +638,24 @@ func testCatenaClaims(t *testing.T, mode jwtTestMode) {
 		testValidClaims(t, mode, conformantClaims(""))
 	})
 
+	t.Run("wrong type jti", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["jti"] = 1
+		testInvalidClaims(t, mode, claims, "jti")
+	})
+
+	t.Run("wrong type azp", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["azp"] = 1
+		testInvalidClaims(t, mode, claims, "azp")
+	})
+
+	t.Run("wrong type client_id", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["client_id"] = 1
+		testInvalidClaims(t, mode, claims, "client_id")
+	})
+
 	t.Run("wrong type scope", func(t *testing.T) {
 		claims := conformantClaims("st2138:op")
 		claims["scope"] = []string{"st2138:op"}
@@ -666,6 +684,24 @@ func testCatenaClaims(t *testing.T, mode jwtTestMode) {
 		claims := conformantClaims("st2138:op")
 		claims["iss"] = 1
 		testInvalidClaims(t, mode, claims, "iss")
+	})
+
+	t.Run("wrong type exp", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["exp"] = "1"
+		testInvalidClaims(t, mode, claims, "exp")
+	})
+
+	t.Run("wrong type nbf", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["nbf"] = "1"
+		testInvalidClaims(t, mode, claims, "nbf")
+	})
+
+	t.Run("wrong type iat", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["iat"] = "1"
+		testInvalidClaims(t, mode, claims, "iat")
 	})
 
 	// Issuer and audience are always compared. The jwt library also treats an
