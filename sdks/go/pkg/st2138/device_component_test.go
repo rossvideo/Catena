@@ -215,6 +215,7 @@ func TestComponentKindConstants(t *testing.T) {
 	}
 }
 
+// TestComponentKind_IsValid tests that the st2138 enum values validate correctly.
 func TestComponentKind_IsValid(t *testing.T) {
 	for _, kind := range []ComponentKind{
 		ComponentKindParam,
@@ -233,6 +234,22 @@ func TestComponentKind_IsValid(t *testing.T) {
 	} {
 		if kind.IsValid() {
 			t.Errorf("expected %v to be invalid", kind)
+		}
+	}
+}
+
+// TestComponentKind_ProtoEnum tests that the proto enum values validate correctly.
+func TestComponentKind_ProtoEnum(t *testing.T) {
+	for kind := range protos.GetComponentPayload_ComponentKind_name {
+		got := ComponentKind(kind)
+		if got == ComponentKindUnused {
+			if got.IsValid() {
+				t.Errorf("expected %v to be invalid", got)
+			}
+		} else {
+			if !got.IsValid() {
+				t.Errorf("expected %v to be valid", got)
+			}
 		}
 	}
 }
