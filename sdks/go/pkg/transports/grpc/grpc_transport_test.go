@@ -2413,6 +2413,8 @@ func TestTransport_RefreshToken(t *testing.T) {
 		})
 	})
 
+	// This test is meant to be run with -race, from the sdks/go directory:
+	// go test -race -count=1 -v -run 'TestTransport_RefreshToken/extends_stream_while_unrefreshed_stream_expires' ./pkg/transports/grpc/
 	t.Run("extends stream while unrefreshed stream expires", func(t *testing.T) {
 		ctx := context.Background()
 
@@ -2425,19 +2427,20 @@ func TestTransport_RefreshToken(t *testing.T) {
 		})
 
 		// The JWT library truncates exp to whole seconds by default, which would
-		// make a 100ms expiry round to already expired. Keep millisecond precision
+		// make a sub-second expiry round to already expired. Keep millisecond precision
 		// for this subtest only.
 		prevPrecision := jwt.TimePrecision
 		jwt.TimePrecision = time.Millisecond
 		t.Cleanup(func() { jwt.TimePrecision = prevPrecision })
 
 		// Both streams share the same short expiry
-		origExp := time.Now().Add(100 * time.Millisecond)
+		const origLifetime = 300 * time.Millisecond
+		origExp := time.Now().Add(origLifetime)
 		tokenString := func(sid string, exp time.Time) string {
 			token := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
 				"sid":   sid,
 				"scope": st2138.ScopeMon,
-				"exp":   float64(exp.UnixNano()) / float64(time.Second), // fractional seconds allow a 100ms expiry
+				"exp":   float64(exp.UnixNano()) / float64(time.Second), // fractional seconds allow a sub-second expiry
 			})
 			signed, err := token.SignedString(jwt.UnsafeAllowNoneSignatureType)
 			if err != nil {

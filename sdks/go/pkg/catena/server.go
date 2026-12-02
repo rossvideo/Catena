@@ -1412,13 +1412,13 @@ func (s *server) RefreshToken(transportContext TransportContext, reason string) 
 
 	identity, err := deriveConnectionIdentity(handlerContext.Token)
 	if err != nil {
-		s.serverLogger.Error("Failed to derive connection identity", "error", err)
+		s.serverLogger.Warn("Failed to derive connection identity", "error", err)
 		return RefreshTokenResult{}, StatusWithCode(StatusCodeUnauthenticated, "invalid access token")
 	}
 
 	matched := s.connectionQueue.refreshConnections(identity, handlerContext.tokenExpiry, handlerContext)
 
-	handlerContext.Logger().Info("Token refresh processed", "reason", reason, "identityKind", identity.kind(), "matched", matched)
+	handlerContext.Logger().Debug("Token refresh processed", "reason", reason, "identityKind", identity.kind(), "matched", matched)
 
 	if matched == 0 {
 		return RefreshTokenResult{Connected: false}, StatusWithCode(StatusCodeOk, "")

@@ -2032,6 +2032,9 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 	// so the mux and handleAccess are exercised. Stream B must end with a
 	// token-expired error while stream A survives past the original expiry and
 	// still receives broadcasts.
+	//
+	// This test is meant to be run with -race, from the sdks/go directory:
+	// go test -race -count=1 -v -run 'TestTransport_HandleRefreshToken/extends_stream_while_unrefreshed_stream_expires' ./pkg/transports/rest/
 	t.Run("extends stream while unrefreshed stream expires", func(t *testing.T) {
 		transport, built := newTransportWithServer(t, catena.ServerOptions{
 			AuthzEnabled: true,
@@ -2059,7 +2062,8 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 		}
 
 		const oid = "refresh/after-expiry"
-		origExp := time.Now().Add(100 * time.Millisecond)
+		const origLifetime = 300 * time.Millisecond
+		origExp := time.Now().Add(origLifetime)
 
 		type stream struct {
 			rec    *sseBroadcastWriter
