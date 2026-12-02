@@ -321,8 +321,10 @@ func TestConnectionQueue_MaxConnections(t *testing.T) {
 	}
 }
 
-func TestConnectionQueue_RegisterOwnedConnection_ExpiredToken(t *testing.T) {
-	t.Run("success", func(t *testing.T) {
+// registerOwnedConnection checks the token expiry before it creates the connection so
+// an already-expired token never gets a stream.
+func TestConnectionQueue_RegisterOwnedConnection_TokenExpiry(t *testing.T) {
+	t.Run("accepts a token that has not expired", func(t *testing.T) {
 		cq := newConnectionQueue(0, nil).(*connectionQueue)
 		stopQueueOnCleanup(t, cq)
 		owner := &stubTransport{tb: t}
@@ -337,10 +339,11 @@ func TestConnectionQueue_RegisterOwnedConnection_ExpiredToken(t *testing.T) {
 		}
 	})
 
-	t.Run("fail", func(t *testing.T) {
+	t.Run("rejects a token that has already expired", func(t *testing.T) {
 		cq := newConnectionQueue(0, nil)
 		owner := &stubTransport{tb: t}
 
+		// The token expired one second before registration.
 		expired := HandlerContext{tokenExpiry: time.Now().Add(-time.Second)}
 		conn, res := cq.registerOwnedConnection(owner, expired, nil)
 		if res.Code != StatusCodeUnauthenticated || conn != nil {
@@ -458,40 +461,85 @@ func TestConnectionQueue_NotifyUpdate(t *testing.T) {
 		}
 	})
 
-	t.Run("skips expired connection", func(t *testing.T) {
+	t.Run("skips a connection that expired but has not been swept", func(t *testing.T) {
 		clock := newManualClock(time.Date(2026, time.November, 11, 12, 0, 0, 0, time.UTC))
 
+		// The background sweeper never runs, so nothing closes Done on its own.
 		cq := newConnectionQueueWithOptions(0, nil, withClock(clock.Now), withExpirySweepInterval(0)).(*connectionQueue)
 		owner := &stubTransport{tb: t}
 
-		expiredConnection, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Minute)}, nil)
+		// A soon-to-expire connection
+		shortLived, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Minute)}, nil)
 		if res.Code != StatusCodeOk {
 			t.Fatalf("registerOwnedConnection: %v", res)
 		}
 
-		liveConnection, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Hour)}, nil)
+		// Its token expires in an hour, so it stays valid for the whole test.
+		longLived, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Hour)}, nil)
 		if res.Code != StatusCodeOk {
 			t.Fatalf("registerOwnedConnection: %v", res)
 		}
 		t.Cleanup(func() {
-			cq.deregisterConnection(expiredConnection.ID)
-			cq.deregisterConnection(liveConnection.ID)
+			cq.deregisterConnection(shortLived.ID)
+			cq.deregisterConnection(longLived.ID)
 			cq.shutdown(context.Background())
 		})
 
-		clock.Advance(2 * time.Minute) // the first connection is now expired, the second connection is still alive
+		// Expires the short-lived connection, while the long-lived connection is still alive
+		clock.Advance(2 * time.Minute)
 
 		cq.notifyUpdate(&protos.PushUpdates{
 			Slot: 0,
 			Kind: &protos.PushUpdates_Value{Value: &protos.PushUpdates_PushValue{Oid: "p"}},
 		}, "")
 
-		if len(expiredConnection.Updates) != 0 {
+		if len(shortLived.Updates) != 0 {
 			t.Error("expired connection must not receive the update")
 		}
-		if len(liveConnection.Updates) != 1 {
+		if len(longLived.Updates) != 1 {
 			t.Error("unexpired connection must still receive the update")
 		}
+	})
+
+	t.Run("skips a closing connection that is still registered", func(t *testing.T) {
+		cq := newConnectionQueueWithOptions(0, nil, withExpirySweepInterval(0)).(*connectionQueue)
+		stopQueueOnCleanup(t, cq)
+		owner := &stubTransport{tb: t}
+
+		// Neither connection has an expiry, so only the closing state can exclude one of them.
+		closingConn, res := cq.registerOwnedConnection(owner, HandlerContext{}, nil)
+		if res.Code != StatusCodeOk {
+			t.Fatalf("register closing connection: %v", res)
+		}
+		openConn, res := cq.registerOwnedConnection(owner, HandlerContext{}, nil)
+		if res.Code != StatusCodeOk {
+			t.Fatalf("register open connection: %v", res)
+		}
+
+		// shutdownConnection closes Done, then blocks until the connectionderegisters
+		// Nothing deregisters it yet, so the connection stays in the connection quque in its closing state
+		shutdownDone := make(chan struct{})
+		go func() {
+			defer close(shutdownDone)
+			cq.shutdownConnection(context.Background(), closingConn)
+		}()
+		<-closingConn.Done
+
+		cq.notifyUpdate(&protos.PushUpdates{
+			Slot: 0,
+			Kind: &protos.PushUpdates_Value{Value: &protos.PushUpdates_PushValue{Oid: "p"}},
+		}, "")
+
+		if len(closingConn.Updates) != 0 {
+			t.Error("closing connection received an update")
+		}
+		if len(openConn.Updates) != 1 {
+			t.Errorf("open connection has %d updates, want 1", len(openConn.Updates))
+		}
+
+		cq.deregisterConnection(closingConn.ID)
+		<-shutdownDone
+		cq.deregisterConnection(openConn.ID)
 	})
 }
 
@@ -546,7 +594,8 @@ func TestConnectionQueue_Shutdown_RejectsNewConnections(t *testing.T) {
 
 func TestConnectionQueue_Shutdown_StopsExpirySweeper(t *testing.T) {
 	// shutdown waits for the sweeper to exit, so a sweeper that never stops would
-	// hang it. Run it with a timeout so a leak fails the test instead.
+	// hang it. The timeout is a separate wrapper around the call, to detect a hang, so a leaked
+	// sweeper fails the test instead of blocking it forever.
 	shutdownWithin := func(t *testing.T, cq *connectionQueue) {
 		t.Helper()
 		done := make(chan struct{})
@@ -577,6 +626,8 @@ func TestConnectionQueue_Shutdown_StopsExpirySweeper(t *testing.T) {
 		return cq.expirySweeperStarted
 	}
 
+	// These tests use non-zero sweep intervals to check that the background sweeper goroutine starts and stops
+	// The token expires are an hour away so nothing actually expires
 	t.Run("sweeper exits when the queue shuts down", func(t *testing.T) {
 		cq := newConnectionQueueWithOptions(0, nil, withExpirySweepInterval(5*time.Millisecond)).(*connectionQueue)
 
@@ -587,6 +638,7 @@ func TestConnectionQueue_Shutdown_StopsExpirySweeper(t *testing.T) {
 		}
 		deregisterOnDone(cq, conn)
 
+		// expirySweeperDone is closed when the sweeper goroutine returns.
 		select {
 		case <-cq.expirySweeperDone:
 			t.Fatal("sweeper should be running before shutdown")
@@ -886,6 +938,8 @@ func TestConnectionQueue_SetConnectionExpiryWithMutexHeld(t *testing.T) {
 		if res.Code != StatusCodeOk {
 			t.Fatalf("registerOwnedConnection: %v", res)
 		}
+		// Recording a close reason is what marks the connection as closing. A
+		// token refresh arriving after that must not revive it.
 		if !conn.recordCloseReason(CloseReasonShutdown) {
 			t.Fatal("expected recordCloseReason to succeed")
 		}
@@ -1275,7 +1329,11 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 	})
 }
 
+// The sweeper marks expired connections as closing, then removes them asynchronously.
+// These tests disable the background sweeper (interval 0) and call sweepExpiredConnections directly.
 func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
+	// waitForCount polls because removal happens on the sweep's cleanup
+	// goroutines, not on the test goroutine.
 	waitForCount := func(t *testing.T, cq connectionQueueInterface, want int) {
 		t.Helper()
 		deadline := time.Now().Add(2 * time.Second)
@@ -1305,52 +1363,62 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 		t.Cleanup(func() { stopConnectionQueue(cq) })
 		owner := &stubTransport{tb: t}
 
-		expired, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Minute)}, nil)
+		// expires in a minute so is closed by the sweeper
+		shortLived, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Minute)}, nil)
 		if res.Code != StatusCodeOk {
-			t.Fatalf("register expired connection: %v", res)
+			t.Fatalf("register short-lived connection: %v", res)
 		}
-		liveConnection, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Hour)}, nil)
+
+		// expires in an hour so stays open for the whole test
+		longLived, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Hour)}, nil)
 		if res.Code != StatusCodeOk {
-			t.Fatalf("register live connection: %v", res)
+			t.Fatalf("register long-lived connection: %v", res)
 		}
-		permanentConnection, res := cq.registerOwnedConnection(owner, HandlerContext{}, nil)
+
+		// no expiry thus staying open for the whole test
+		permanent, res := cq.registerOwnedConnection(owner, HandlerContext{}, nil)
 		if res.Code != StatusCodeOk {
 			t.Fatalf("register connection without expiry: %v", res)
 		}
 
+		// Nothing has expired yet.
 		if got := cq.sweepExpiredConnections(); got != 0 {
 			t.Fatalf("sweep before expiry = %d, want 0", got)
 		}
 
+		// Short-lived connection expires
 		clock.Advance(2 * time.Minute)
 		if got := cq.sweepExpiredConnections(); got != 1 {
 			t.Fatalf("sweep = %d, want 1", got)
 		}
+		// shortLived is still registered because nothing has deregistered it yet
+		// but it is already marked closing, so a second sweep must not count it again.
 		if got := cq.sweepExpiredConnections(); got != 0 {
 			t.Fatalf("sweep of an already closing connection = %d, want 0", got)
 		}
 
+		// deregister once Done closes.
 		go func() {
-			<-expired.Done
-			cq.deregisterConnection(expired.ID)
+			<-shortLived.Done
+			cq.deregisterConnection(shortLived.ID)
 		}()
 		waitForCount(t, cq, 2)
 
-		if expired.CloseReason() != CloseReasonExpired {
-			t.Errorf("expired close reason = %s, want expired", expired.CloseReason())
+		if shortLived.CloseReason() != CloseReasonExpired {
+			t.Errorf("short-lived close reason = %s, want expired", shortLived.CloseReason())
 		}
 		select {
-		case <-liveConnection.Done:
+		case <-longLived.Done:
 			t.Fatal("unexpired connection was swept")
 		default:
 		}
 		select {
-		case <-permanentConnection.Done:
+		case <-permanent.Done:
 			t.Fatal("connection without expiry was swept")
 		default:
 		}
-		cq.deregisterConnection(liveConnection.ID)
-		cq.deregisterConnection(permanentConnection.ID)
+		cq.deregisterConnection(longLived.ID)
+		cq.deregisterConnection(permanent.ID)
 	})
 
 	t.Run("force deregisters a connection that ignores Done", func(t *testing.T) {
@@ -1363,47 +1431,51 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 		t.Cleanup(func() { stopConnectionQueue(cq) })
 		owner := &stubTransport{tb: t}
 
-		// Nothing reads Done or deregisters. Removal has to grace-period in the watchdog go routine
-		shortLivedConnection, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Minute)}, nil)
+		// This test simulates a stuck transport. Nothing reads Done or deregisters shortLived
+		// the only way it leaves the queue is through the watchdog in shutdownConnection force-removing it
+		shortLivedConn, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Minute)}, nil)
 		if res.Code != StatusCodeOk {
-			t.Fatalf("register ignored connection: %v", res)
+			t.Fatalf("register short-lived connection: %v", res)
 		}
 
-		longLivedConnection, res := cq.registerOwnedConnection(owner, HandlerContext{}, nil)
+		// No expiry, so the sweep leaves it alone.
+		longLivedConn, res := cq.registerOwnedConnection(owner, HandlerContext{}, nil)
 		if res.Code != StatusCodeOk {
-			t.Fatalf("register live connection: %v", res)
+			t.Fatalf("register long-lived connection: %v", res)
 		}
 
 		clock.Advance(2 * time.Minute)
 		if got := cq.sweepExpiredConnections(); got != 1 {
 			t.Fatalf("sweep = %d, want 1", got)
 		}
+		// The count drops to 1 only once the grace period has run out and the watchdog has removed shortLived.
 		waitForCount(t, cq, 1)
 
-		// The short-lived connection is expired and force-deregistered
-		if shortLivedConnection.CloseReason() != CloseReasonExpired {
-			t.Errorf("close reason = %s, want expired", shortLivedConnection.CloseReason())
+		if shortLivedConn.CloseReason() != CloseReasonExpired {
+			t.Errorf("close reason = %s, want expired", shortLivedConn.CloseReason())
 		}
 
+		// After the force-removal, updates go only to the remaining connection.
 		cq.notifyUpdate(&protos.PushUpdates{
 			Slot: 0,
 			Kind: &protos.PushUpdates_Value{Value: &protos.PushUpdates_PushValue{Oid: "p"}},
 		}, "")
 
-		if len(shortLivedConnection.Updates) != 0 {
+		if len(shortLivedConn.Updates) != 0 {
 			t.Error("force-deregistered connection received an update")
 		}
 
-		// The long-lived connection is not expired and still receives updates
 		select {
-		case <-longLivedConnection.Updates:
+		case <-longLivedConn.Updates:
 		default:
 			t.Fatal("live connection did not receive the update")
 		}
 
-		cq.deregisterConnection(longLivedConnection.ID)
+		cq.deregisterConnection(longLivedConn.ID)
 	})
 
+	// Once shutdown has claimed a connection, a sweep must not also try to close it.
+	// The connection should keep CloseReasonShutdown even if its token has expired aswell
 	t.Run("skips connections while the queue is shutting down", func(t *testing.T) {
 		clock := newManualClock(time.Date(2026, time.November, 11, 12, 0, 0, 0, time.UTC))
 		cq := newConnectionQueueWithOptions(0, nil,
@@ -1417,9 +1489,11 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 			t.Fatalf("registerOwnedConnection: %v", res)
 		}
 
+		// the connection is now expired
 		clock.Advance(2 * time.Minute)
 
-		// Hold the connection in the queue until the sweep has run. shutdown blocks until then.
+		// The fake transport waits for release before deregistering. That keeps the connection in the queue
+		// and blocks shutdown while the test runs its sweep.
 		release := make(chan struct{})
 		go func() {
 			<-conn.Done
@@ -1433,6 +1507,8 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 			close(shutdownDone)
 		}()
 
+		// Done closing means shutdown has marked the queue as shutting down and
+		// claimed the connection.
 		select {
 		case <-conn.Done:
 		case <-time.After(time.Second):
@@ -1460,6 +1536,8 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 		}
 	})
 
+	// This test uses a real 10ms sweep interval. Nothing calls sweepExpiredConnections directly
+	// the background sweeper has to find the expired connection on its own after the clock moves.
 	t.Run("sweeps expired connections from the ticker loop", func(t *testing.T) {
 		clock := newManualClock(time.Date(2026, time.November, 11, 12, 0, 0, 0, time.UTC))
 		cq := newConnectionQueueWithOptions(0, nil,
@@ -1469,36 +1547,41 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 		t.Cleanup(func() { stopConnectionQueue(cq) })
 		owner := &stubTransport{tb: t}
 
-		expired, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Minute)}, nil)
+		// Expires in a minute, and is moved past that below.
+		shortLived, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Minute)}, nil)
 		if res.Code != StatusCodeOk {
-			t.Fatalf("register expired connection: %v", res)
+			t.Fatalf("register short-lived connection: %v", res)
 		}
-		liveConnection, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Hour)}, nil)
+		// Expires in an hour, so it stays valid for the whole test.
+		longLived, res := cq.registerOwnedConnection(owner, HandlerContext{tokenExpiry: clock.Now().Add(time.Hour)}, nil)
 		if res.Code != StatusCodeOk {
-			t.Fatalf("register live connection: %v", res)
+			t.Fatalf("register long-lived connection: %v", res)
 		}
 
 		go func() {
-			<-expired.Done
-			cq.deregisterConnection(expired.ID)
+			<-shortLived.Done
+			cq.deregisterConnection(shortLived.ID)
 		}()
 
+		// The next tick after this sees shortLived as expired.
 		clock.Advance(2 * time.Minute)
 		waitForCount(t, cq, 1)
 
-		if expired.CloseReason() != CloseReasonExpired {
-			t.Errorf("expired close reason = %s, want expired", expired.CloseReason())
+		if shortLived.CloseReason() != CloseReasonExpired {
+			t.Errorf("short-lived close reason = %s, want expired", shortLived.CloseReason())
 		}
 
 		select {
-		case <-liveConnection.Done:
+		case <-longLived.Done:
 			t.Fatal("unexpired connection was swept")
 		default:
 		}
 
-		cq.deregisterConnection(liveConnection.ID)
+		cq.deregisterConnection(longLived.ID)
 	})
 
+	// setConnectionExpiry models a token refresh. The sweeper must use the expiry as it is during the sweep
+	// rather than the one the connection originally registered with
 	t.Run("sweep honours newly set connection expiry", func(t *testing.T) {
 		t.Run("token expiry is shortened", func(t *testing.T) {
 			clock := newManualClock(time.Date(2026, time.November, 11, 12, 0, 0, 0, time.UTC))
@@ -1508,6 +1591,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 			).(*connectionQueue)
 			t.Cleanup(func() { stopConnectionQueue(cq) })
 
+			// Registers with an hour, then is cut down to a minute.
 			conn, res := cq.registerOwnedConnection(&stubTransport{tb: t}, HandlerContext{tokenExpiry: clock.Now().Add(time.Hour)}, nil)
 			if res.Code != StatusCodeOk {
 				t.Fatalf("register connection: %v", res)
@@ -1539,6 +1623,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 			).(*connectionQueue)
 			t.Cleanup(func() { stopConnectionQueue(cq) })
 
+			// Registers with a minute, then is extended to an hour.
 			conn, res := cq.registerOwnedConnection(&stubTransport{tb: t}, HandlerContext{tokenExpiry: clock.Now().Add(time.Minute)}, nil)
 			if res.Code != StatusCodeOk {
 				t.Fatalf("register connection: %v", res)
@@ -1553,6 +1638,8 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				cq.deregisterConnection(conn.ID)
 			}()
 
+			// Past the original minute, but  before the new hour expiry. The direct
+			// sweep call below gives a deterministic check that nothing is expired
 			clock.Advance(2 * time.Minute)
 
 			if got := cq.sweepExpiredConnections(); got != 0 {
@@ -1565,6 +1652,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 			default:
 			}
 
+			// Move past the extended expiry
 			clock.Advance(time.Hour)
 			waitForCount(t, cq, 0)
 
@@ -1576,6 +1664,11 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 
 	// The tests below are meant to be run with -race:
 	// go test -race -count=1 -v -run 'TestConnectionQueue_SweepExpiredConnections/Test_Race_Conditions' ./pkg/catena/
+	//
+	// Each test starts two operations at the same moment and repeats that many
+	// times so the scheduler tries different orderings. Which operation wins is not deterministic,
+	// so the checks accept either winner. What they check is that the end state is consistent despite whichever task won the race
+	// The expected behaviour is that the connection is closed exactly once, removed from the queue, and released exactly once.
 	t.Run("Test Race Conditions", func(t *testing.T) {
 		raceStart := time.Date(2026, time.November, 11, 12, 0, 0, 0, time.UTC)
 
@@ -1589,6 +1682,8 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 					withExpirySweepInterval(0),
 				).(*connectionQueue)
 
+				// ctxCancel runs when the queue releases the connection's
+				// HandlerContext. Counting calls catches a double release.
 				var releases atomic.Int32
 				conn, res := cq.registerOwnedConnection(&stubTransport{tb: t}, HandlerContext{
 					tokenExpiry: clock.Now().Add(time.Minute),
@@ -1597,6 +1692,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				if res.Code != StatusCodeOk {
 					t.Fatalf("iteration %d: register: %v", i, res)
 				}
+				// Expire the connection so the sweep has something to close.
 				clock.Advance(2 * time.Minute)
 
 				swept := -1
@@ -1605,6 +1701,8 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 					func() { cq.deregisterConnection(conn.ID) },
 				)
 
+				// The sweep counts 1 if it got there first, or 0 if the
+				// deregister already removed the connection.
 				if swept != 0 && swept != 1 {
 					t.Fatalf("iteration %d: sweep = %d, want 0 or 1", i, swept)
 				}
@@ -1632,6 +1730,8 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				if res.Code != StatusCodeOk {
 					t.Fatalf("iteration %d: register: %v", i, res)
 				}
+				// The connection is expired, and the refresh would move its
+				// expiry an hour into the future.
 				clock.Advance(2 * time.Minute)
 				newExpiry := clock.Now().Add(time.Hour)
 
@@ -1642,6 +1742,10 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 					func() { extended = cq.setConnectionExpiry(conn, newExpiry) },
 				)
 
+				// Exactly one side must win. If the refresh landed first the
+				// connection was not swept and keeps the new expiry. If the sweep
+				// landed first it marked the connection closing, which makes
+				// setConnectionExpiry refuse the refresh.
 				reason, expiry := readState(cq, conn)
 				if extended {
 					if swept != 0 || reason != CloseReasonNone {
@@ -1747,6 +1851,10 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 			}
 		})
 
+		// Registering a connection with an expiry starts the sweeper. If that
+		// lands just after shutdown has checked whether a sweeper is running,
+		// the new sweeper would never be stopped. The queue prevents this by
+		// refusing to start a sweeper once shuttingDown is set.
 		t.Run("registration racing with shutdown does not leave a sweeper behind", func(t *testing.T) {
 			for i := 0; i < 200; i++ {
 				cq := newConnectionQueueWithOptions(0, nil,
@@ -1772,6 +1880,8 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 					func() { cq.shutdown(context.Background()) },
 				)
 
+				// Registration may have been rejected (shutdown won) or accepted (registration won)
+				// no sweeper can still be running once shutdown has returned.
 				select {
 				case <-cq.expirySweeperDone:
 				default:
@@ -1789,6 +1899,8 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 			}
 		})
 
+		// One transport shuts down its own connections while a sweep expires one of them. Owner A's expired
+		// connection must be closed exactly once by whichever wins. Owner B's connection has no expiry and a different so its untouched
 		t.Run("shutdownOwner racing with the sweep", func(t *testing.T) {
 			for i := 0; i < 200; i++ {
 				clock := newManualClock(raceStart)
@@ -1839,7 +1951,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 					t.Fatalf("iteration %d: connection released %d times, want 1", i, got)
 				}
 
-				// A seperately owned connection is left as is
+				// The separately owned connection is left as is.
 				if cq.connectionCount() != 1 {
 					t.Fatalf("iteration %d: connection count = %d, want 1 (owner B)", i, cq.connectionCount())
 				}

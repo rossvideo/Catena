@@ -142,7 +142,9 @@ func setupTestTransport(t *testing.T, slots []uint16, opts ...testTransportOptio
 	runtime.Slots = slots
 	transport.runtime = runtime
 
+	served := make(chan struct{})
 	go func() {
+		defer close(served)
 		if err := transport.grpcServer.Serve(lis); err != nil {
 			t.Logf("server stopped: %v", err)
 		}
@@ -158,6 +160,7 @@ func setupTestTransport(t *testing.T, slots []uint16, opts ...testTransportOptio
 		// GracefulStop() waits for active streams which causes deadlocks in tests
 		transport.grpcServer.Stop()
 		lis.Close()
+		<-served
 	}
 
 	return transport, runtime, lis, cleanup
@@ -1768,50 +1771,6 @@ func TestTransport_Connect_Shutdown(t *testing.T) {
 	}
 }
 
-// connectTestStream is a ServerStreamingServer whose Send returns sendErr.
-type connectTestStream struct {
-	grpc.ServerStream
-	ctx     context.Context
-	sendErr error
-	sent    int
-}
-
-func (s *connectTestStream) Context() context.Context { return s.ctx }
-
-func (s *connectTestStream) Send(*protos.PushUpdates) error {
-	s.sent++
-	return s.sendErr
-}
-
-func TestTransport_Connect_DropsUpdateAfterDone(t *testing.T) {
-	transport := NewTransport(testOptions(0))
-	runtime := transporttest.MakeStubServerRuntime(t)
-	transport.runtime = runtime
-
-	for attempt := 1; attempt <= 64; attempt++ {
-		connection := transporttest.MakeTestConnection(attempt)
-		runtime.WithConnection(connection)
-		connection.Updates <- &protos.PushUpdates{Slot: 1}
-		close(connection.Done)
-
-		stream := &connectTestStream{ctx: context.Background()}
-		err := transport.catenaService.Connect(&protos.ConnectPayload{}, stream)
-		st, ok := status.FromError(err)
-		if !ok {
-			t.Fatalf("attempt %d: expected gRPC status error, got %v", attempt, err)
-		}
-		if st.Code() != codes.Unavailable {
-			t.Errorf("attempt %d: expected Unavailable code, got %v", attempt, st.Code())
-		}
-		if st.Message() != "server shutting down" {
-			t.Errorf("attempt %d: expected message %q, got %q", attempt, "server shutting down", st.Message())
-		}
-		if stream.sent != 0 {
-			t.Errorf("attempt %d: expected the update to be dropped, Send was called %d times", attempt, stream.sent)
-		}
-	}
-}
-
 func TestTransport_Connect_TokenExpired(t *testing.T) {
 	ctx := context.Background()
 	lis := bufconn.Listen(bufSize)
@@ -1837,7 +1796,9 @@ func TestTransport_Connect_TokenExpired(t *testing.T) {
 	transport.runtime = runtime
 	t.Cleanup(func() { built.Shutdown(context.Background()) })
 
+	served := make(chan struct{})
 	go func() {
+		defer close(served)
 		if err := transport.grpcServer.Serve(lis); err != nil {
 			t.Logf("server stopped: %v", err)
 		}
@@ -1845,6 +1806,7 @@ func TestTransport_Connect_TokenExpired(t *testing.T) {
 	t.Cleanup(func() {
 		transport.grpcServer.Stop()
 		lis.Close()
+		<-served
 	})
 	time.Sleep(10 * time.Millisecond)
 
@@ -3491,5 +3453,45 @@ func TestTransport_MaxConnectionIdle_DoesNotReapActiveConnection(t *testing.T) {
 	streamCancel()
 	if !conn.WaitForStateChange(ctx, connectivity.Ready) {
 		t.Fatal("connection was not reaped after the Connect stream ended")
+	}
+}
+
+// A request carrying request-start metadata reaches the handler with the parsed
+// start time and a server-stamped received time. This needs a real server
+// because the stub runtime only sees the raw TransportContext.
+func TestTransport_RequestStartReachesHandler(t *testing.T) {
+	ctx := context.Background()
+	transport, _, lis, cleanup := setupTestTransport(t, []uint16{0})
+	defer cleanup()
+
+	srv, err := catena.NewServer(config.ServerOptions{})
+	if err != nil {
+		t.Fatalf("NewServer() failed: %v", err)
+	}
+	transport.runtime = srv.(catena.ServerRuntime)
+
+	const startMillis = int64(1700000000123)
+	var gotStart, gotReceived time.Time
+	var gotPresent bool
+	value, _ := st2138.ToValue(int32(42))
+	srv.RegisterGetValueHandler(0, func(ctx catena.HandlerContext, req catena.GetValueRequest) (st2138.Value, catena.StatusResult) {
+		gotStart, gotPresent = ctx.RequestStart()
+		gotReceived = ctx.RequestReceived()
+		return catena.Reply(value)
+	})
+
+	client, cleanupClient := setupGRPCClient(t, ctx, lis)
+	defer cleanupClient()
+
+	callCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("request-start", fmt.Sprint(startMillis)))
+	if _, err := makeGetValueRequest(t, client, callCtx, 0, "brightness"); err != nil {
+		t.Fatalf("GetValue failed: %v", err)
+	}
+
+	if !gotPresent || !gotStart.Equal(time.UnixMilli(startMillis)) {
+		t.Errorf("expected parsed start %v, got %v (present=%v)", time.UnixMilli(startMillis), gotStart, gotPresent)
+	}
+	if gotReceived.IsZero() {
+		t.Error("expected non-zero received time")
 	}
 }

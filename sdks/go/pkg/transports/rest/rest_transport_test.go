@@ -2993,33 +2993,6 @@ func (w *sseStartedWriter) Flush() {
 	w.once.Do(func() { close(w.started) })
 }
 
-func TestHandleConnect_DropsUpdateAfterDone(t *testing.T) {
-	transport, runtime := makeTestTransport(t)
-
-	for attempt := 1; attempt <= 64; attempt++ {
-		connection := transporttest.MakeTestConnection(attempt)
-		runtime.WithConnection(connection)
-		connection.Updates <- &protos.PushUpdates{
-			Slot: 0,
-			Kind: &protos.PushUpdates_Value{
-				Value: &protos.PushUpdates_PushValue{Oid: "should-drop"},
-			},
-		}
-		close(connection.Done)
-
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/st2138-api/v1/connect", nil)
-		transport.handleConnect(rec, req)
-
-		if strings.Contains(rec.Body.String(), "should-drop") {
-			t.Errorf("attempt %d: expected the buffered update to be dropped, got %q", attempt, rec.Body.String())
-		}
-	}
-	if runtime.RegisterCalls != runtime.DeregisterCalls {
-		t.Errorf("expected deregister calls to match register calls, got %d deregister calls and %d register calls", runtime.DeregisterCalls, runtime.RegisterCalls)
-	}
-}
-
 func TestHandleConnect_UpdateEventWriteFailure(t *testing.T) {
 	transport, runtime := makeTestTransport(t)
 	rec := httptest.NewRecorder()
@@ -4084,5 +4057,37 @@ func TestTransport_Connect_SurvivesWriteTimeout(t *testing.T) {
 	// The timeout was reached
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for the SSE frame")
+	}
+}
+
+// A request carrying Request-Start reaches the handler with the parsed start
+// time and a server-stamped received time.
+func TestTransport_RequestStartReachesHandler(t *testing.T) {
+	transport := NewTransport(config.RestOptions{Port: 0, WriteTimeout: 1 * time.Second, MaxBodyBytes: -1, MaxAssetBodyBytes: -1})
+	srv, err := catena.NewServer(config.ServerOptions{})
+	if err != nil {
+		t.Fatalf("NewServer() failed: %v", err)
+	}
+	transport.runtime = srv.(catena.ServerRuntime)
+
+	const startMillis = int64(1700000000123)
+	var gotStart, gotReceived time.Time
+	var gotPresent bool
+	value, _ := st2138.ToValue(int32(42))
+	srv.RegisterGetValueHandler(0, func(ctx catena.HandlerContext, req catena.GetValueRequest) (st2138.Value, catena.StatusResult) {
+		gotStart, gotPresent = ctx.RequestStart()
+		gotReceived = ctx.RequestReceived()
+		return catena.Reply(value)
+	})
+
+	rec := makeRequestWithHeaders(t, transport, http.MethodGet, "/st2138-api/v1/0/value/brightness", "",
+		map[string]string{"Request-Start": fmt.Sprint(startMillis)})
+	assertStatus(t, rec, http.StatusOK)
+
+	if !gotPresent || !gotStart.Equal(time.UnixMilli(startMillis)) {
+		t.Errorf("expected parsed start %v, got %v (present=%v)", time.UnixMilli(startMillis), gotStart, gotPresent)
+	}
+	if gotReceived.IsZero() {
+		t.Error("expected non-zero received time")
 	}
 }

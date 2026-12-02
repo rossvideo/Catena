@@ -86,8 +86,10 @@ func (r ConnectionCloseReason) String() string {
 // The queue closes Done when the connection must end, either because the
 // server is shutting down or because its token expired. A transport must end
 // its stream when Done closes. It may read CloseReason after that to choose
-// the status it returns. Once the queue removes the connection, it sends no
-// further updates to it.
+// the status it returns. An update counts as sent once the queue puts it on
+// Updates, so the transport writes whatever it reads from Updates without
+// re-checking the token. The queue stops queueing updates to a connection once
+// its expiry passes or it starts closing.
 type Connection struct {
 	ID             int
 	Updates        chan *protos.PushUpdates
@@ -136,6 +138,18 @@ type connectionQueueInterface interface {
 // is closed: the queue writes the reason before closing Done
 func (c *Connection) CloseReason() ConnectionCloseReason {
 	return c.closeReason
+}
+
+// expiryReached reports whether now is at or past expiry. A zero expiry never expires.
+func expiryReached(expiry, now time.Time) bool {
+	return !expiry.IsZero() && !now.Before(expiry)
+}
+
+// expiredAtWithMutexHeld reports whether now is at or past the connection's
+// effective expiry. A zero expiry never expires. The caller must hold cq.mu,
+// which guards c.expiry.
+func (c *Connection) expiredAtWithMutexHeld(now time.Time) bool {
+	return expiryReached(c.expiry, now)
 }
 
 // recordCloseReason records reason if the connection is not already closing.
@@ -203,18 +217,6 @@ func newConnectionQueueWithOptions(maxConnections int, log *slog.Logger, options
 	return cq
 }
 
-// startExpirySweeper launches the sweeper goroutine the first time it is
-// needed. The caller must hold cq.mu. It does nothing once the queue is
-// shutting down, which is what lets shutdown know no sweeper can appear after
-// it has looked.
-func (cq *connectionQueue) startExpirySweeper() {
-	if cq.expirySweeperStarted || cq.shuttingDown || cq.expirySweepInterval <= 0 {
-		return
-	}
-	cq.expirySweeperStarted = true
-	go cq.expirySweepLoop()
-}
-
 // setConnectionExpiry sets the expiry time for a connection.
 // Use if cq.mu is not already held at the call site. Using this function while holding the
 // mutex can lead to deadlocks
@@ -250,8 +252,15 @@ func (cq *connectionQueue) setConnectionExpiryWithMutexHeld(conn *Connection, ex
 	conn.expiry = expiry
 	if !expiry.IsZero() {
 		// This is the only place an expiry is written, so it is also the only
-		// place the sweeper needs to be started from.
-		cq.startExpirySweeper()
+		// place the sweeper needs to be started from. Start it the first time
+		// it is needed. cq.mu is held, which guards shuttingDown and
+		// expirySweeperStarted. Refusing to start once the queue is shutting
+		// down is what lets shutdown know no sweeper can appear after it has
+		// looked.
+		if !cq.expirySweeperStarted && !cq.shuttingDown && cq.expirySweepInterval > 0 {
+			cq.expirySweeperStarted = true
+			go cq.expirySweepLoop()
+		}
 	}
 	return true
 }
@@ -278,7 +287,7 @@ func (cq *connectionQueue) registerOwnedConnection(owner Transport, handlerConte
 	identity := handlerContext.identity
 	handlerContext.tokenExpiry = time.Time{} // clear the token expiry to avoid keeping duplicates
 	handlerContext.identity = connectionIdentity{}
-	if !expiry.IsZero() && !cq.now().Before(expiry) {
+	if expiryReached(expiry, cq.now()) {
 		return nil, StatusWithCode(StatusCodeUnauthenticated, "Token expired")
 	}
 
@@ -376,8 +385,11 @@ func (cq *connectionQueue) notifyUpdate(update *protos.PushUpdates, scope string
 
 	now := cq.now()
 	for connID, conn := range cq.connections {
-		if !conn.expiry.IsZero() && !now.Before(conn.expiry) {
-			continue // skips the expired connections
+		// Skip connections that are already closing (Done is closed or about to
+		// be) and connections whose expiry has passed but that the sweeper has
+		// not reached yet.
+		if conn.CloseReason() != CloseReasonNone || conn.expiredAtWithMutexHeld(now) {
+			continue
 		}
 		if isValueUpdate(update) && scope != "" && !conn.HandlerContext.HasReadScope(scope) {
 			continue
@@ -423,7 +435,7 @@ func (cq *connectionQueue) sweepExpiredConnections() int {
 	var expiredConnections []*Connection
 	if !cq.shuttingDown {
 		for _, conn := range cq.connections {
-			if conn.expiry.IsZero() || now.Before(conn.expiry) {
+			if !conn.expiredAtWithMutexHeld(now) {
 				continue
 			}
 
@@ -449,34 +461,28 @@ func (cq *connectionQueue) sweepExpiredConnections() int {
 	return len(expiredConnections)
 }
 
-// stopExpirySweeper stops the sweeper if it was started and waits for it to exit
-func (cq *connectionQueue) stopExpirySweeper() {
-	cq.mu.Lock()
-	started := cq.expirySweeperStarted
-	cq.mu.Unlock()
-
-	cq.stopOnce.Do(func() {
-		close(cq.expirySweeperStopped)
-		if !started {
-			close(cq.expirySweeperDone)
-		}
-	})
-	<-cq.expirySweeperDone
-}
-
 // shutdown signals all connections to stop and waits for them to deregister.
 // Each connection's goroutine will receive the signal via the Done channel,
 // exit its event loop, and deregister itself.
 func (cq *connectionQueue) shutdown(ctx context.Context) {
 	cq.mu.Lock()
 	cq.shuttingDown = true
+	sweeperStarted := cq.expirySweeperStarted
 	conns := make([]*Connection, 0, len(cq.connections))
 	for _, conn := range cq.connections {
 		conns = append(conns, conn)
 	}
 	cq.mu.Unlock()
 
-	cq.stopExpirySweeper()
+	// Stop the sweeper if it was started and wait for it to exit. If it was
+	// never started there is no loop to close expirySweeperDone, so close it here.
+	cq.stopOnce.Do(func() {
+		close(cq.expirySweeperStopped)
+		if !sweeperStarted {
+			close(cq.expirySweeperDone)
+		}
+	})
+	<-cq.expirySweeperDone
 
 	var wg sync.WaitGroup
 	for _, conn := range conns {
