@@ -606,49 +606,80 @@ func (s *server) Logger() *slog.Logger {
 	return s.log
 }
 
-// parseTransportContext parses the transport context and returns a HandlerContext.
-// It validates the access token and extracts the read and write scopes from the token.
-func (s *server) parseTransportContext(transportContext TransportContext) (HandlerContext, StatusResult) {
-	accessToken := strings.TrimSpace(transportContext.AccessToken)
+// parseToken validates the bearer access token and fills in handlerContext's
+// Token and read/write scopes. handlerContext is left unchanged on error.
+func (s *server) parseToken(handlerContext *HandlerContext, accessToken string) StatusResult {
+	accessToken = strings.TrimSpace(accessToken)
 	if strings.HasPrefix(strings.ToLower(accessToken), "bearer ") {
 		accessToken = strings.TrimSpace(accessToken[len("Bearer "):])
 	}
 	if accessToken == "" {
-		return HandlerContext{}, StatusWithCode(StatusCodeUnauthenticated, "missing access token")
+		return StatusWithCode(StatusCodeUnauthenticated, "missing access token")
 	}
 	if s.jwtValidator == nil {
-		return HandlerContext{}, StatusWithCode(StatusCodeUnauthenticated, "jwt validator is not configured")
+		return StatusWithCode(StatusCodeUnauthenticated, "jwt validator is not configured")
 	}
 
 	token, err := s.jwtValidator.validateJwt(accessToken)
 	if err != nil {
 		s.serverLogger.Warn("Failed to validate access token", "error", err)
-		return HandlerContext{}, StatusWithCode(StatusCodeUnauthenticated, "invalid access token")
+		return StatusWithCode(StatusCodeUnauthenticated, "invalid access token")
 	}
 
-	readScopes, writeScopes := extractTokenScopes(token)
-
-	handlerContext := HandlerContext{
-		Token:        token,
-		readScopes:   readScopes,
-		writeScopes:  writeScopes,
-		Metadata:     maps.Clone(transportContext.Metadata),
-		authzEnabled: true,
-	}
-	return handlerContext, StatusWithCode(StatusCodeOk, "")
+	handlerContext.Token = token
+	handlerContext.readScopes, handlerContext.writeScopes = extractTokenScopes(token)
+	return StatusOk()
 }
 
-// resolveHandlerContext builds a HandlerContext for an incoming request.
+// resolveHandlerContext builds the HandlerContext for an incoming request from
+// its TransportContext. It is the only place a HandlerContext is built.
 // When authorization is disabled, JWT validation is skipped so clients are not
 // required to send an access token.
+//
+// The request-received time is stamped first, before any JWT validation,
+// so token validation time is not counted as transit time. The Request-Start
+// metadata is parsed here too, so both values are set once for every transport
+// and authorization mode.
 func (s *server) resolveHandlerContext(transportContext TransportContext) (HandlerContext, StatusResult) {
-	if !s.authzEnabled {
-		return HandlerContext{
-			Metadata:     maps.Clone(transportContext.Metadata),
-			authzEnabled: false,
-		}, StatusWithCode(StatusCodeOk, "")
+	handlerContext := HandlerContext{
+		Metadata:        maps.Clone(transportContext.Metadata),
+		authzEnabled:    s.authzEnabled,
+		requestReceived: time.Now(),
 	}
-	return s.parseTransportContext(transportContext)
+
+	if s.authzEnabled {
+		res := s.parseToken(&handlerContext, transportContext.AccessToken)
+		if res.IsError() {
+			return HandlerContext{}, res
+		}
+	}
+
+	handlerContext.requestStart, handlerContext.requestStartPresent = s.parseRequestStart(transportContext.Metadata)
+	return handlerContext, StatusOk()
+}
+
+// requestStartKey is the name of the optional metadata key carrying the time the
+// client sent the request.
+const requestStartKey = "Request-Start"
+
+// parseRequestStart looks up the Request-Start metadata and parses
+// it. The lookup is case-insensitive because REST header keys are canonicalized
+// (Request-Start) while gRPC metadata keys are lowercase (request-start). A
+// missing value and an invalid one are both reported as absent; an invalid
+// value is logged at debug level and never rejects the request.
+func (s *server) parseRequestStart(metadata map[string][]string) (time.Time, bool) {
+	for key, values := range metadata {
+		if !strings.EqualFold(key, requestStartKey) || len(values) == 0 {
+			continue
+		}
+		start, res := ValidateRequestStart(values[0])
+		if res.IsError() {
+			s.serverLogger.Debug("Ignoring invalid Request-Start metadata", "value", values[0], "error", res.Error)
+			return time.Time{}, false
+		}
+		return start, true
+	}
+	return time.Time{}, false
 }
 
 func (s *server) isAccessAllowed(endpointType EndpointType, handlerContext HandlerContext) bool {
