@@ -71,7 +71,7 @@ type GetDeviceRequest struct {
 // begins) - so the handler should stop and return. A handler that can produce
 // a whole st2138.Device can delegate the chunking to
 // DeviceComponentsForRequest in device_components.go.
-type DeviceHandler func(ctx HandlerContext, req GetDeviceRequest, stream Stream[st2138.DeviceComponent]) StatusResult
+type DeviceHandler func(ctx HandlerContext, req GetDeviceRequest, stream DeviceStream) StatusResult
 
 // GetValueRequest carries the arguments of a GetValue request.
 type GetValueRequest struct {
@@ -107,7 +107,7 @@ type GetComponentRequest struct {
 // A PARAM response is also how the SDK serves the on-the-wire GetParam
 // endpoint, and how it derives GetValue and ParamInfo when those handlers are
 // not registered.
-type GetComponentHandler func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult)
+type GetComponentHandler func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult)
 
 // SetValueEntry is a single fqoid/value pair within a SetValue request.
 type SetValueEntry struct {

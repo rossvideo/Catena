@@ -64,13 +64,13 @@ import (
 // so the device must not be mutated until the call returns. Handlers that want
 // to hand-pick their own chunking can call the st2138.ComponentXxx
 // constructors directly instead.
-func DeviceComponentsForRequest(device *st2138.Device, stream Stream[st2138.DeviceComponent]) StatusResult {
+func DeviceComponentsForRequest(device *st2138.Device, stream DeviceStream) StatusResult {
 	if device == nil || device.Proto == nil {
 		return StatusWithCode(StatusCodeInternal, "invalid device")
 	}
 
 	skeleton := deviceSkeleton(device.Proto)
-	if err := stream.Send(st2138.ComponentDevice(&st2138.Device{Proto: skeleton})); err != nil {
+	if err := stream.SendDevice(st2138.Device{Proto: skeleton}); err != nil {
 		return StatusWithCode(StatusCodeInternal, err.Error())
 	}
 
@@ -78,7 +78,7 @@ func DeviceComponentsForRequest(device *st2138.Device, stream Stream[st2138.Devi
 		if constraint == nil {
 			continue
 		}
-		if err := stream.Send(st2138.ComponentConstraint(oid, &st2138.Constraint{Proto: constraint})); err != nil {
+		if err := stream.Send(st2138.ConstraintComponent{Oid: oid, Constraint: st2138.Constraint{Proto: constraint}}); err != nil {
 			return StatusWithCode(StatusCodeInternal, err.Error())
 		}
 	}
@@ -88,7 +88,7 @@ func DeviceComponentsForRequest(device *st2138.Device, stream Stream[st2138.Devi
 			if menu == nil {
 				continue
 			}
-			if err := stream.Send(st2138.ComponentMenu(group+"/"+name, &st2138.Menu{Proto: menu})); err != nil {
+			if err := stream.Send(st2138.MenuComponent{Oid: group + "/" + name, Menu: st2138.Menu{Proto: menu}}); err != nil {
 				return StatusWithCode(StatusCodeInternal, err.Error())
 			}
 		}
@@ -98,7 +98,7 @@ func DeviceComponentsForRequest(device *st2138.Device, stream Stream[st2138.Devi
 		if param == nil {
 			continue
 		}
-		if err := stream.Send(st2138.ComponentParam(oid, &st2138.Param{Proto: param})); err != nil {
+		if err := stream.Send(st2138.ParamComponent{Oid: oid, Param: st2138.Param{Proto: param}}); err != nil {
 			return StatusWithCode(StatusCodeInternal, err.Error())
 		}
 	}
@@ -107,7 +107,7 @@ func DeviceComponentsForRequest(device *st2138.Device, stream Stream[st2138.Devi
 		if command == nil {
 			continue
 		}
-		if err := stream.Send(st2138.ComponentCommand(oid, &st2138.Param{Proto: command})); err != nil {
+		if err := stream.Send(st2138.CommandComponent{Oid: oid, Command: st2138.Param{Proto: command}}); err != nil {
 			return StatusWithCode(StatusCodeInternal, err.Error())
 		}
 	}
@@ -116,7 +116,7 @@ func DeviceComponentsForRequest(device *st2138.Device, stream Stream[st2138.Devi
 		if pack == nil {
 			continue
 		}
-		if err := stream.Send(st2138.ComponentLanguagePack(code, pack.GetName(), pack.GetWords())); err != nil {
+		if err := stream.Send(st2138.LanguagePackComponent{Language: code, Pack: pack}); err != nil {
 			return StatusWithCode(StatusCodeInternal, err.Error())
 		}
 	}

@@ -34,16 +34,13 @@ func registerDeviceHandlers(srv catena.Server, counter *CounterState, state *Exa
 	// scopes, and menu-group shells), then one chunk per menu, param, and
 	// command. The chunks are built from the same slotZero* pieces
 	// buildDeviceDefinition composes (the GetComponent / ParamInfo handlers use
-	// it), so the two views of slot 0 cannot drift apart. ComponentConstraint
-	// and ComponentLanguagePack constructors exist for the other component
-	// kinds.
-	srv.RegisterGetDeviceHandler(0, func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.Stream[st2138.DeviceComponent]) catena.StatusResult {
+	srv.RegisterGetDeviceHandler(0, func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.DeviceStream) catena.StatusResult {
 		ctx.Logger().Info("GetDevice", "slot", req.Slot)
 		device, err := applySlotZeroMenuGroups(slotZeroSkeleton(), false).Build()
 		if err != nil {
 			return catena.StatusError(err)
 		}
-		if err := stream.Send(st2138.ComponentDevice(&device)); err != nil {
+		if err := stream.SendDevice(device); err != nil {
 			ctx.Logger().Warn("GetDevice stream closed", "slot", req.Slot, "error", err)
 			return catena.StatusWithCode(catena.StatusCodeInternal, "failed to send device: "+err.Error())
 		}
@@ -53,7 +50,7 @@ func registerDeviceHandlers(srv catena.Server, counter *CounterState, state *Exa
 				ctx.Logger().Error("expected no error for builder with valid value", "error", err.Error())
 				return catena.StatusWithCode(catena.StatusCodeInternal, "failed to build menu: "+err.Error())
 			}
-			if err := stream.Send(st2138.ComponentMenu(oid, &menu)); err != nil {
+			if err := stream.Send(st2138.MenuComponent{Oid: oid, Menu: menu}); err != nil {
 				ctx.Logger().Warn("GetDevice stream closed", "slot", req.Slot, "oid", oid, "error", err)
 				return catena.StatusWithCode(catena.StatusCodeInternal, "failed to send menu: "+err.Error())
 			}
@@ -64,7 +61,7 @@ func registerDeviceHandlers(srv catena.Server, counter *CounterState, state *Exa
 				ctx.Logger().Error("expected no error for builder with valid value", "error", err.Error())
 				return catena.StatusWithCode(catena.StatusCodeInternal, "failed to build param: "+err.Error())
 			}
-			if err := stream.Send(st2138.ComponentParam(oid, &param)); err != nil {
+			if err := stream.Send(st2138.ParamComponent{Oid: oid, Param: param}); err != nil {
 				ctx.Logger().Warn("GetDevice stream closed", "slot", req.Slot, "oid", oid, "error", err)
 				return catena.StatusWithCode(catena.StatusCodeInternal, "failed to send param: "+err.Error())
 			}
@@ -75,7 +72,7 @@ func registerDeviceHandlers(srv catena.Server, counter *CounterState, state *Exa
 				ctx.Logger().Error("expected no error for builder with valid value", "error", err.Error())
 				return catena.StatusWithCode(catena.StatusCodeInternal, "failed to build command: "+err.Error())
 			}
-			if err := stream.Send(st2138.ComponentCommand(oid, &command)); err != nil {
+			if err := stream.Send(st2138.CommandComponent{Oid: oid, Command: command}); err != nil {
 				ctx.Logger().Warn("GetDevice stream closed", "slot", req.Slot, "oid", oid, "error", err)
 				return catena.StatusWithCode(catena.StatusCodeInternal, "failed to send command: "+err.Error())
 			}
@@ -88,7 +85,7 @@ func registerDeviceHandlers(srv catena.Server, counter *CounterState, state *Exa
 		if slot == 0 {
 			continue
 		}
-		srv.RegisterGetDeviceHandler(slot, func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.Stream[st2138.DeviceComponent]) catena.StatusResult {
+		srv.RegisterGetDeviceHandler(slot, func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.DeviceStream) catena.StatusResult {
 			ctx.Logger().Info("GetDevice", "slot", req.Slot)
 			device, status := buildDeviceDefinition(req.Slot, counter, state)
 			if status.IsError() {

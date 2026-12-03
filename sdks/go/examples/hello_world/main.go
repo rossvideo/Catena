@@ -125,7 +125,7 @@ func main() {
 		SerialNumber: "SN-HELLO-0001",
 	})
 
-	srv.RegisterGetDeviceHandler(slot, func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.Stream[st2138.DeviceComponent]) catena.StatusResult {
+	srv.RegisterGetDeviceHandler(slot, func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.DeviceStream) catena.StatusResult {
 		ctx.Logger().Info("GetDevice", "slot", req.Slot)
 		// A small device fits in a single component; large devices may stream
 		// several (see the oneOfEverything example).
@@ -133,7 +133,7 @@ func main() {
 		if err != nil {
 			return catena.StatusWithCode(catena.StatusCodeInternal, "failed to build device: "+err.Error())
 		}
-		if err := stream.Send(st2138.ComponentDevice(device)); err != nil {
+		if err := stream.SendDevice(*device); err != nil {
 			return catena.StatusWithCode(catena.StatusCodeInternal, "failed to send device: "+err.Error())
 		}
 		return catena.StatusWithCode(catena.StatusCodeOk, "")

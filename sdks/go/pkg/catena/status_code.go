@@ -143,7 +143,8 @@ const (
 
 // ResponseType is a constraint for types that can be returned from handlers
 type ResponseType interface {
-	st2138.Value | st2138.Asset | st2138.Device | st2138.Param | st2138.ComponentResponse | LanguagePack
+	st2138.Value | st2138.Asset | st2138.Device | st2138.Param | st2138.ComponentResponse | LanguagePack |
+		st2138.ParamComponent | st2138.ConstraintComponent | st2138.MenuComponent | st2138.CommandComponent | st2138.LanguagePackComponent
 }
 
 // Reply returns a successful response (StatusCodeOk) with the given value.

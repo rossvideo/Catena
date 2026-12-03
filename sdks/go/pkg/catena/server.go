@@ -957,7 +957,12 @@ func (s *server) InvokeGetDeviceHandler(transportContext TransportContext, req G
 					hasMon:  ctx.HasReadScope(st2138.ScopeMon),
 				}
 			}
-			return struct{}{}, handler(ctx, req, out)
+			ds := &deviceStream{inner: out}
+			res := handler(ctx, req, ds)
+			if res.IsOk() && !ds.deviceSent {
+				return struct{}{}, StatusWithCode(StatusCodeInternal, "GetDevice handler returned Ok without sending a device")
+			}
+			return struct{}{}, res
 		})
 	return res
 }
@@ -1018,32 +1023,29 @@ func (s *server) InvokeGetValueHandler(transportContext TransportContext, req Ge
 		})
 }
 
-// paramFromComponent extracts the Param from a kind-PARAM ComponentResponse.
-// A response that is not a param, or whose param proto is nil, is Internal:
-// the handler reported success without returning the requested component.
-func paramFromComponent(resp st2138.ComponentResponse) (st2138.Param, StatusResult) {
-	param := resp.Proto.GetParam().GetParam()
-	if param == nil {
+func paramFromComponent(c st2138.Component) (st2138.Param, StatusResult) {
+	pc, ok := c.(st2138.ParamComponent)
+	if !ok || pc.Param.Proto == nil {
 		return st2138.Param{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned nil param")
 	}
-	return st2138.Param{Proto: param}, StatusWithCode(StatusCodeOk, "")
+	return pc.Param, StatusWithCode(StatusCodeOk, "")
 }
 
 func (s *server) InvokeGetComponentHandler(transportContext TransportContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
-	return withGate(s, transportContext, EndpointGetComponent, false,
-		func(ctx HandlerContext) (st2138.ComponentResponse, StatusResult) {
+	component, res := withGate(s, transportContext, EndpointGetComponent, false,
+		func(ctx HandlerContext) (st2138.Component, StatusResult) {
 			// Argument validation runs after the auth gate so an unauthorized
 			// caller only ever sees a security error, never a validation hint.
 			if !req.Kind.Valid() {
-				return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInvalidArgument, "invalid component kind")
+				return nil, StatusWithCode(StatusCodeInvalidArgument, "invalid component kind")
 			}
 			if req.Kind == st2138.ComponentKindLanguagePack {
 				if result := ValidateLanguageCode(req.Fqoid); result.IsError() {
-					return st2138.ComponentResponse{}, result
+					return nil, result
 				}
 			} else {
 				if result := ValidateFqoid(req.Fqoid); result.IsError() {
-					return st2138.ComponentResponse{}, result
+					return nil, result
 				}
 			}
 
@@ -1058,7 +1060,7 @@ func (s *server) InvokeGetComponentHandler(transportContext TransportContext, re
 			if req.Kind == st2138.ComponentKindParam && isProductOid(req.Fqoid) {
 				if product, has := s.productForSlot(req.Slot); has {
 					if scopeRes := ctx.RequireReadScope(st2138.ScopeMon); scopeRes.IsError() {
-						return st2138.ComponentResponse{}, scopeRes
+						return nil, scopeRes
 					}
 					return productParamForOid(product, req.Fqoid)
 				}
@@ -1070,10 +1072,20 @@ func (s *server) InvokeGetComponentHandler(transportContext TransportContext, re
 
 			if !ok {
 				s.serverLogger.Warn("no handler registered for slot", "endpoint", EndpointGetComponent, "slot", req.Slot)
-				return st2138.ComponentResponse{}, StatusWithCode(StatusCodeNotFound, "component "+req.Fqoid+" not found at slot "+strconv.Itoa(int(req.Slot)))
+				return nil, StatusWithCode(StatusCodeNotFound, "component "+req.Fqoid+" not found at slot "+strconv.Itoa(int(req.Slot)))
 			}
 			return handler(ctx, req)
 		})
+	if res.IsError() {
+		return st2138.ComponentResponse{}, res
+	}
+	if component == nil {
+		return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned nil component")
+	}
+	if component.Kind() != req.Kind {
+		return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned a "+component.Kind().String()+" component for a "+req.Kind.String()+" request")
+	}
+	return st2138.ComponentResponseOf(component), res
 }
 
 // InvokeSetValueHandler applies one or more parameter values for a slot. The

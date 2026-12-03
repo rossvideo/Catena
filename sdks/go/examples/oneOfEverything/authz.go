@@ -157,7 +157,7 @@ func registerAuthz(srv catena.Server) {
 		SerialNumber: "1234567890",
 	})
 
-	srv.RegisterGetDeviceHandler(authzSlot, func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.Stream[st2138.DeviceComponent]) catena.StatusResult {
+	srv.RegisterGetDeviceHandler(authzSlot, func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.DeviceStream) catena.StatusResult {
 		device, err := st2138.NewDevice(authzSlot).
 			WithDefaultScope(st2138.ScopeMon).
 			WithMultiSetEnabled(false).
@@ -168,9 +168,7 @@ func registerAuthz(srv catena.Server) {
 		if err != nil {
 			return catena.StatusError(err)
 		}
-		if err := stream.Send(
-			st2138.ComponentDevice(&device),
-		); err != nil {
+		if err := stream.SendDevice(device); err != nil {
 			return catena.StatusError(err)
 		}
 
@@ -183,9 +181,7 @@ func registerAuthz(srv catena.Server) {
 		if err != nil {
 			return catena.StatusError(err)
 		}
-		if err := stream.Send(
-			st2138.ComponentMenu("status/login", &loginMenu),
-		); err != nil {
+		if err := stream.Send(st2138.MenuComponent{Oid: "status/login", Menu: loginMenu}); err != nil {
 			return catena.StatusError(err)
 		}
 		// hardcode so we're not at the mercy of map iteration order
@@ -193,9 +189,7 @@ func registerAuthz(srv catena.Server) {
 		if err != nil {
 			return catena.StatusError(err)
 		}
-		if err := stream.Send(
-			st2138.ComponentMenu("config/roles", &rolesMenu),
-		); err != nil {
+		if err := stream.Send(st2138.MenuComponent{Oid: "config/roles", Menu: rolesMenu}); err != nil {
 			return catena.StatusError(err)
 		}
 
@@ -205,14 +199,14 @@ func registerAuthz(srv catena.Server) {
 				if err != nil {
 					return catena.StatusError(err)
 				}
-				if err := stream.Send(st2138.ComponentParam(userAccess, &userAccessParam)); err != nil {
+				if err := stream.Send(st2138.ParamComponent{Oid: userAccess, Param: userAccessParam}); err != nil {
 					return catena.StatusError(err)
 				}
 				claimsParam, err := makeClaims(ctx)
 				if err != nil {
 					return catena.StatusError(err)
 				}
-				if err := stream.Send(st2138.ComponentParam(claims, &claimsParam)); err != nil {
+				if err := stream.Send(st2138.ParamComponent{Oid: claims, Param: claimsParam}); err != nil {
 					return catena.StatusError(err)
 				}
 			} else {
@@ -220,7 +214,7 @@ func registerAuthz(srv catena.Server) {
 				if authzStatusParam == nil {
 					return catena.StatusError(errors.New("failed to make authz status param"))
 				}
-				if err := stream.Send(st2138.ComponentParam(authzStatus, authzStatusParam)); err != nil {
+				if err := stream.Send(st2138.ParamComponent{Oid: authzStatus, Param: *authzStatusParam}); err != nil {
 					return catena.StatusError(err)
 				}
 			}
@@ -228,16 +222,16 @@ func registerAuthz(srv catena.Server) {
 			if err != nil {
 				return catena.StatusError(err)
 			}
-			if err := stream.Send(st2138.ComponentParam(rolesTable, &rolesTableParam)); err != nil {
+			if err := stream.Send(st2138.ParamComponent{Oid: rolesTable, Param: rolesTableParam}); err != nil {
 				return catena.StatusError(err)
 			}
 		}
 		return catena.StatusOk()
 	})
 
-	srv.RegisterGetComponentHandler(authzSlot, func(ctx catena.HandlerContext, req catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult) {
+	srv.RegisterGetComponentHandler(authzSlot, func(ctx catena.HandlerContext, req catena.GetComponentRequest) (st2138.Component, catena.StatusResult) {
 		if req.Kind != st2138.ComponentKindParam {
-			return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeNotFound, "component not found")
+			return nil, catena.StatusWithCode(catena.StatusCodeNotFound, "component not found")
 		}
 		if ctx.HasReadScope(st2138.ScopeMon) {
 			switch req.Fqoid {
@@ -245,35 +239,35 @@ func registerAuthz(srv catena.Server) {
 				if ctx.AuthzEnabled() {
 					userAccessParam, err := makeUserAccess(ctx)
 					if err != nil {
-						return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeInternal, "failed to make user access param")
+						return nil, catena.StatusWithCode(catena.StatusCodeInternal, "failed to make user access param")
 					}
-					return catena.Reply(st2138.ComponentResponseParam(req.Fqoid, &userAccessParam))
+					return catena.Reply(st2138.ParamComponent{Oid: req.Fqoid, Param: userAccessParam})
 				}
 			case claims:
 				if ctx.AuthzEnabled() {
 					claimsParam, err := makeClaims(ctx)
 					if err != nil {
-						return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeInternal, "failed to make claims param")
+						return nil, catena.StatusWithCode(catena.StatusCodeInternal, "failed to make claims param")
 					}
-					return catena.Reply(st2138.ComponentResponseParam(req.Fqoid, &claimsParam))
+					return catena.Reply(st2138.ParamComponent{Oid: req.Fqoid, Param: claimsParam})
 				}
 			case authzStatus:
 				if !ctx.AuthzEnabled() {
 					authzStatusParam := makeAuthzStatus(ctx)
 					if authzStatusParam == nil {
-						return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeInternal, "failed to make authz status param")
+						return nil, catena.StatusWithCode(catena.StatusCodeInternal, "failed to make authz status param")
 					}
-					return catena.Reply(st2138.ComponentResponseParam(req.Fqoid, authzStatusParam))
+					return catena.Reply(st2138.ParamComponent{Oid: req.Fqoid, Param: *authzStatusParam})
 				}
 			case rolesTable:
 				rolesTableParam, err := makeRolesTable()
 				if err != nil {
-					return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeInternal, "failed to make roles table param")
+					return nil, catena.StatusWithCode(catena.StatusCodeInternal, "failed to make roles table param")
 				}
-				return catena.Reply(st2138.ComponentResponseParam(req.Fqoid, &rolesTableParam))
+				return catena.Reply(st2138.ParamComponent{Oid: req.Fqoid, Param: rolesTableParam})
 			}
 		}
-		return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeNotFound, "component not found")
+		return nil, catena.StatusWithCode(catena.StatusCodeNotFound, "component not found")
 	})
 
 	srv.RegisterGetValueHandler(authzSlot, func(ctx catena.HandlerContext, req catena.GetValueRequest) (st2138.Value, catena.StatusResult) {
