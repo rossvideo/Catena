@@ -249,8 +249,6 @@ func (t *Transport) Shutdown(ctx context.Context) error {
 	return shutdownErr
 }
 
-const jwsTokenExpiredMessage = "JWS token expired"
-
 // sanitizeGRPCError replaces detailed error messages with generic status code
 // descriptions in production mode, matching the REST server's IsDev behavior.
 func (t *Transport) sanitizeGRPCError(err error) error {
@@ -266,9 +264,7 @@ func (t *Transport) sanitizeGRPCError(err error) error {
 	if !ok {
 		return status.Error(codes.Unknown, codes.Unknown.String())
 	}
-	if st.Code() == codes.Unauthenticated && st.Message() == jwsTokenExpiredMessage {
-		return err
-	}
+
 	return status.Error(st.Code(), st.Code().String())
 }
 
@@ -603,7 +599,7 @@ func (s *catenaService) UpdateSubscriptions(req *protos.UpdateSubscriptionsPaylo
 // Connect establishes a streaming connection for push updates.
 // The stream ends when the client disconnects, the server shuts the
 // connection down (Unavailable, "server shutting down"), or the connection's
-// token expires (Unauthenticated, "JWS token expired"). A token whose
+// token expires (Unauthenticated, "token expired"). A token whose
 // effective expiry has already passed is rejected at registration and the
 // stream is not opened.
 func (s *catenaService) Connect(req *protos.ConnectPayload, stream grpc.ServerStreamingServer[protos.PushUpdates]) error {
@@ -631,7 +627,7 @@ func (s *catenaService) Connect(req *protos.ConnectPayload, stream grpc.ServerSt
 		case <-conn.Done:
 			if conn.CloseReason() == catena.CloseReasonExpired {
 				s.transport.log.Info("gRPC connection closed", "connID", conn.ID, "reason", catena.CloseReasonExpired)
-				return status.Error(codes.Unauthenticated, jwsTokenExpiredMessage)
+				return status.Error(codes.Unauthenticated, "Token expired")
 			}
 			s.transport.log.Info("gRPC connection shut down by server", "connID", conn.ID, "reason", conn.CloseReason())
 			return status.Error(codes.Unavailable, "server shutting down")

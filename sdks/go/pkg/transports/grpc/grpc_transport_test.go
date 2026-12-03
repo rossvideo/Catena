@@ -1781,6 +1781,7 @@ func TestTransport_Connect_TokenExpired(t *testing.T) {
 	// A real server owns the connection, so the queue records the expiry close.
 	built, err := catena.NewServer(catena.ServerOptions{
 		AuthzEnabled: true,
+		IsDev:        true, // prod mode sanitizes error messages to the bare code name
 		JwtOptions: catena.JwtValidationOptions{
 			InsecureSkipSignatureValidation: true,
 		},
@@ -1852,8 +1853,8 @@ func TestTransport_Connect_TokenExpired(t *testing.T) {
 	if st.Code() != codes.Unauthenticated {
 		t.Errorf("expected Unauthenticated code, got %v", st.Code())
 	}
-	if st.Message() != "JWS token expired" {
-		t.Errorf("expected message %q, got %q", "JWS token expired", st.Message())
+	if st.Message() != "Token expired" {
+		t.Errorf("expected message %q, got %q", "Token expired", st.Message())
 	}
 }
 

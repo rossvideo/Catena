@@ -490,9 +490,9 @@ func (t *Transport) handleConnect(w http.ResponseWriter, r *http.Request) {
 		case <-conn.Done:
 			if conn.CloseReason() == catena.CloseReasonExpired {
 				t.log.Info("SSE connection closed", "connID", conn.ID, "reason", catena.CloseReasonExpired)
-				result := catena.StatusWithCode(catena.StatusCodeUnauthenticated, "JWS token expired")
+				result := catena.StatusWithCode(catena.StatusCodeUnauthenticated, "Token expired")
 				if err := writeSSEError(w, flusher, t.isDevMode(), result); err != nil {
-					t.log.Error("failed to send SSE token-expired event", "connID", conn.ID, "error", err)
+					t.log.Error("failed to send SSE Token expired event", "connID", conn.ID, "error", err)
 				}
 				return
 			}

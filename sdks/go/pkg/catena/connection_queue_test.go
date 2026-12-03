@@ -801,29 +801,24 @@ func TestConnectionQueue_LoggerSilent(t *testing.T) {
 }
 
 func TestConnectionCloseReason_String(t *testing.T) {
-	t.Run("none", func(t *testing.T) {
-		if got := CloseReasonNone.String(); got != "none" {
-			t.Errorf("CloseReasonNone.String() = %q, want %q", got, "none")
-		}
-	})
+	tests := []struct {
+		name   string
+		reason ConnectionCloseReason
+		want   string
+	}{
+		{"none", CloseReasonNone, "none"},
+		{"shutdown", CloseReasonShutdown, "shutdown"},
+		{"expired", CloseReasonExpired, "expired"},
+		{"unknown", ConnectionCloseReason(99), "unknown"},
+	}
 
-	t.Run("shutdown", func(t *testing.T) {
-		if got := CloseReasonShutdown.String(); got != "shutdown" {
-			t.Errorf("CloseReasonShutdown.String() = %q, want %q", got, "shutdown")
-		}
-	})
-
-	t.Run("expired", func(t *testing.T) {
-		if got := CloseReasonExpired.String(); got != "expired" {
-			t.Errorf("CloseReasonExpired.String() = %q, want %q", got, "expired")
-		}
-	})
-
-	t.Run("unknown", func(t *testing.T) {
-		if got := ConnectionCloseReason(99).String(); got != "unknown" {
-			t.Errorf("ConnectionCloseReason(99).String() = %q, want %q", got, "unknown")
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.reason.String(); got != tt.want {
+				t.Errorf("ConnectionCloseReason(%d).String() = %q, want %q", tt.reason, got, tt.want)
+			}
+		})
+	}
 }
 
 func TestConnection_RecordCloseReason(t *testing.T) {

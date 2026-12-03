@@ -2554,6 +2554,11 @@ func TestTransport_Connect_ServerShutdown(t *testing.T) {
 	}
 }
 
+// TestTransport_Connect_TokenExpired verifies that an SSE connect stream is
+// terminated when the token's expiration passes while the stream is open
+//
+// Tokens are retried (up to 3 times) if the handler rejects one before the
+// stream opens, since the token can expire before registration completes.
 func TestTransport_Connect_TokenExpired(t *testing.T) {
 	transport := NewTransport(config.RestOptions{Port: 8080})
 
@@ -2625,8 +2630,8 @@ func TestTransport_Connect_TokenExpired(t *testing.T) {
 		if !strings.Contains(body, `"code":401`) {
 			t.Errorf("expected unauthenticated status 401, got %q", body)
 		}
-		if !strings.Contains(body, "JWS token expired") {
-			t.Errorf("expected token-expired message, got %q", body)
+		if !strings.Contains(body, "Token expired") {
+			t.Errorf("expected Token expired message, got %q", body)
 		}
 		return
 	}
