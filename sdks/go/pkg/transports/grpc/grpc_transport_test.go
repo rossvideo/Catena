@@ -1771,6 +1771,16 @@ func TestTransport_Connect_Shutdown(t *testing.T) {
 	}
 }
 
+// TestTransport_Connect_TokenExpired verifies that a Connect stream is closed
+// with Unauthenticated when the bearer token expires mid-stream.
+//
+// Steps:
+//  1. Build a real server with authz enabled and JWT signature validation skipped.
+//  2. Serve it over bufconn and attach it to the transport.
+//  3. Sign a token with scope "mon" that expires in ~2s.
+//  4. Open a Connect stream using that token in the authorization metadata.
+//  5. Drain the stream and wait for the server to close it on expiry.
+//  6. Check the close status is Unauthenticated with message "Token expired".
 func TestTransport_Connect_TokenExpired(t *testing.T) {
 	ctx := context.Background()
 	lis := bufconn.Listen(bufSize)

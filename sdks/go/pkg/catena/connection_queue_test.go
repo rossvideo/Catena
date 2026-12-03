@@ -1280,8 +1280,11 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 	t.Run("Test Race Conditions", func(t *testing.T) {
 		raceStart := time.Date(2026, time.November, 11, 12, 0, 0, 0, time.UTC)
 
-		// runConcurrently releases every function at the same moment and waits for all of them.
-		runConcurrently := func(funcs ...func()) {
+		// runConcurrently releases every function at the same moment and waits for all of them,
+		// failing the test if they have not all returned within 2 seconds.
+		runConcurrently := func(t *testing.T, funcs ...func()) {
+			t.Helper()
+
 			var ready, done sync.WaitGroup
 			start := make(chan struct{})
 			ready.Add(len(funcs))
@@ -1298,7 +1301,18 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 
 			ready.Wait()
 			close(start)
-			done.Wait()
+
+			finished := make(chan struct{})
+			go func() {
+				done.Wait()
+				close(finished)
+			}()
+
+			select {
+			case <-finished:
+			case <-time.After(2 * time.Second):
+				t.Fatal("concurrent functions did not return")
+			}
 		}
 
 		// waitForCleanup waits for every shutdown goroutine spawned by the sweep.
@@ -1352,7 +1366,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				clock.Advance(2 * time.Minute)
 
 				swept := -1
-				runConcurrently(
+				runConcurrently(t,
 					func() { swept = cq.sweepExpiredConnections() },
 					func() { cq.deregisterConnection(conn.ID) },
 				)
@@ -1401,7 +1415,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 
 				var swept int
 				var extended bool
-				runConcurrently(
+				runConcurrently(t,
 					func() { swept = cq.sweepExpiredConnections() },
 					func() { extended = cq.setConnectionExpiry(conn, newExpiry) },
 				)
@@ -1470,38 +1484,16 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 					cq.deregisterConnection(conn.ID)
 				}()
 
-				shutdownDone := make(chan struct{})
-				var raced sync.WaitGroup
-				raced.Add(2)
-				start := make(chan struct{})
-
-				// The clock advanced before the shutdown to expire the connection
-				// This is detected by the sweep loop that is running concurrently in the background
-				go func() {
-					defer raced.Done()
-					<-start
-					clock.Advance(2 * time.Minute)
-				}()
-
-				// The shutdown races with the sweep loop that is running
-				go func() {
-					defer raced.Done()
-					<-start
-
-					// Vary the delay so shutdown lands before, during and after a sweep tick.
-					time.Sleep(time.Duration(i%10) * 200 * time.Microsecond)
-
-					cq.shutdown(context.Background())
-					close(shutdownDone)
-				}()
-				close(start)
-
-				select {
-				case <-shutdownDone:
-				case <-time.After(2 * time.Second):
-					t.Fatalf("iteration %d: shutdown did not return", i)
-				}
-				raced.Wait()
+				runConcurrently(t,
+					// Advancing the clock expires the connection, which the
+					// sweep loop running in the background then detects.
+					func() { clock.Advance(2 * time.Minute) },
+					func() {
+						// Vary the delay so shutdown lands before, during and after a sweep tick.
+						time.Sleep(time.Duration(i%10) * 200 * time.Microsecond)
+						cq.shutdown(context.Background())
+					},
+				)
 
 				reason, _ := readState(cq, conn)
 				switch reason {
@@ -1540,7 +1532,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				).(*connectionQueue)
 
 				var registered *Connection
-				runConcurrently(
+				runConcurrently(t,
 					func() {
 						// Create and register a connection that would start the sweeper
 						time.Sleep(time.Duration(i%10) * 100 * time.Microsecond)
@@ -1615,7 +1607,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 
 				clock.Advance(2 * time.Minute)
 
-				runConcurrently(
+				runConcurrently(t,
 					func() { cq.sweepExpiredConnections() },
 					func() { cq.shutdownOwner(context.Background(), ownerA) },
 				)
