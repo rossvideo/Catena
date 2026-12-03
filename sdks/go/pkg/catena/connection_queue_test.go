@@ -1330,6 +1330,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 		// The client disconnects (deregisters) at the same time a sweep
 		// marks the connection to be expired.
 		t.Run("deregister racing with the sweep", func(t *testing.T) {
+			var sweepWins, deregisterWins int
 			for i := 0; i < 200; i++ {
 				clock := newManualClock(raceStart)
 				cq := newConnectionQueueWithOptions(0, nil,
@@ -1361,6 +1362,11 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				if swept != 0 && swept != 1 {
 					t.Fatalf("iteration %d: sweep = %d, want 0 or 1", i, swept)
 				}
+				if swept == 1 {
+					sweepWins++
+				} else {
+					deregisterWins++
+				}
 				waitForCleanup(t, cq)
 
 				if cq.connectionCount() != 0 {
@@ -1370,10 +1376,13 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 					t.Fatalf("iteration %d: connection released %d times, want 1", i, got)
 				}
 			}
+			t.Logf("winners: sweep=%d deregister=%d", sweepWins, deregisterWins)
+			t.Logf("sweep won %.1f%%", 100*float64(sweepWins)/float64(sweepWins+deregisterWins))
 		})
 
 		// A token refresh extends the expiry while the sweep is running
 		t.Run("setConnectionExpiry racing with the sweep", func(t *testing.T) {
+			var refreshWins, sweepWins int
 			for i := 0; i < 200; i++ {
 				clock := newManualClock(raceStart)
 				cq := newConnectionQueueWithOptions(0, nil,
@@ -1403,6 +1412,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				// setConnectionExpiry refuse the refresh.
 				reason, expiry := readState(cq, conn)
 				if extended {
+					refreshWins++
 					if swept != 0 || reason != CloseReasonNone {
 						t.Fatalf("iteration %d: refresh accepted but swept=%d reason=%s", i, swept, reason)
 					}
@@ -1418,6 +1428,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 
 					cq.deregisterConnection(conn.ID)
 				} else {
+					sweepWins++
 					if swept != 1 || reason != CloseReasonExpired {
 						t.Fatalf("iteration %d: refresh rejected but swept=%d reason=%s", i, swept, reason)
 					}
@@ -1434,10 +1445,13 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 					t.Fatalf("iteration %d: connection count = %d, want 0", i, cq.connectionCount())
 				}
 			}
+			t.Logf("winners: refresh=%d sweep=%d", refreshWins, sweepWins)
+			t.Logf("sweep won %.1f%%", 100*float64(sweepWins)/float64(refreshWins+sweepWins))
 		})
 
 		// The queue is shut down while the sweep loop is expiring the connection
 		t.Run("shutdown racing with the sweep loop", func(t *testing.T) {
+			var sweepWins, shutdownWins int
 			for i := 0; i < 100; i++ {
 				clock := newManualClock(raceStart)
 				cq := newConnectionQueueWithOptions(0, nil,
@@ -1490,7 +1504,12 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				raced.Wait()
 
 				reason, _ := readState(cq, conn)
-				if reason != CloseReasonExpired && reason != CloseReasonShutdown {
+				switch reason {
+				case CloseReasonExpired:
+					sweepWins++
+				case CloseReasonShutdown:
+					shutdownWins++
+				default:
 					t.Fatalf("iteration %d: close reason = %s, want expired or shutdown", i, reason)
 				}
 
@@ -1504,6 +1523,8 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				}
 
 			}
+			t.Logf("winners: sweep=%d shutdown=%d", sweepWins, shutdownWins)
+			t.Logf("sweep won %.1f%%", 100*float64(sweepWins)/float64(sweepWins+shutdownWins))
 		})
 
 		// Registering a connection with an expiry starts the sweeper. If that
@@ -1511,6 +1532,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 		// the new sweeper would never be stopped. The queue prevents this by
 		// refusing to start a sweeper once shuttingDown is set.
 		t.Run("registration racing with shutdown does not leave a sweeper behind", func(t *testing.T) {
+			var registrationWins, shutdownWins int
 			for i := 0; i < 200; i++ {
 				cq := newConnectionQueueWithOptions(0, nil,
 					withExpirySweepInterval(time.Millisecond),
@@ -1545,18 +1567,24 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 
 				// A connection that registered in time must have been closed by the shutdown.
 				if registered != nil {
+					registrationWins++
 					select {
 					case <-registered.Done:
 					case <-time.After(2 * time.Second):
 						t.Fatalf("iteration %d: registered connection was not closed by shutdown", i)
 					}
+				} else {
+					shutdownWins++
 				}
 			}
+			t.Logf("winners: registration=%d shutdown=%d", registrationWins, shutdownWins)
+			t.Logf("registration won %.1f%%", 100*float64(registrationWins)/float64(registrationWins+shutdownWins))
 		})
 
 		// One transport shuts down its own connections while a sweep expires one of them. Owner A's expired
 		// connection must be closed exactly once by whichever wins. Owner B's connection has no expiry and a different so its untouched
 		t.Run("shutdownOwner racing with the sweep", func(t *testing.T) {
+			var sweepWins, shutdownOwnerWins int
 			for i := 0; i < 200; i++ {
 				clock := newManualClock(raceStart)
 				cq := newConnectionQueueWithOptions(0, nil,
@@ -1594,7 +1622,12 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				waitForCleanup(t, cq)
 
 				reasonA, _ := readState(cq, connA)
-				if reasonA != CloseReasonExpired && reasonA != CloseReasonShutdown {
+				switch reasonA {
+				case CloseReasonExpired:
+					sweepWins++
+				case CloseReasonShutdown:
+					shutdownOwnerWins++
+				default:
 					t.Fatalf("iteration %d: close reason = %s, want expired or shutdown", i, reasonA)
 				}
 				select {
@@ -1621,6 +1654,8 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 
 				cq.deregisterConnection(connB.ID)
 			}
+			t.Logf("winners: sweep=%d shutdownOwner=%d", sweepWins, shutdownOwnerWins)
+			t.Logf("sweep won %.1f%%", 100*float64(sweepWins)/float64(sweepWins+shutdownOwnerWins))
 		})
 	})
 }
