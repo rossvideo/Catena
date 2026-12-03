@@ -477,6 +477,8 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 		}
 	})
 
+	// The token passes validation, but its "exp" claim is not a number, so validateJwt must fail rather
+	// than return a token with no expiry
 	t.Run("failed to get token expiry", func(t *testing.T) {
 		validator := &jwtValidator{
 			validateFn: func(tokenString string, parseOptions []jwt.ParserOption) (*jwt.Token, error) {
@@ -524,6 +526,9 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 	})
 }
 
+// TestJwtValidator_getTokenExpiry verifies how a token's "exp" claim becomes the connections expiry.
+// The configured leeway is added and a token without leeway returns the zero time meaning it does not expire.
+// A malformed claim or nil token is an error
 func TestJwtValidator_getTokenExpiry(t *testing.T) {
 	exp := time.Date(2026, time.November, 16, 12, 0, 0, 0, time.UTC)
 

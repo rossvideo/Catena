@@ -2554,11 +2554,14 @@ func TestTransport_Connect_ServerShutdown(t *testing.T) {
 	}
 }
 
-// TestTransport_Connect_TokenExpired verifies that an SSE connect stream is
-// terminated when the token's expiration passes while the stream is open
+// TestTransport_Connect_TokenExpired verifies that an active SSE connect stream
+// is terminated when the client's JWT expires. It starts a server with authz
+// enabled, connects using a short-lived token, and checks that the stream
+// closes with an SSE error event indicating the token has expired.
 //
-// Tokens are retried (up to 3 times) if the handler rejects one before the
-// stream opens, since the token can expire before registration completes.
+// The connect is retried (up to 3 times) with a fresh token if the handler
+// rejects it before the stream opens, since on a slow machine the token can
+// expire before registration completes.
 func TestTransport_Connect_TokenExpired(t *testing.T) {
 	transport := NewTransport(config.RestOptions{Port: 8080})
 

@@ -160,6 +160,7 @@ func setupTestTransport(t *testing.T, slots []uint16, opts ...testTransportOptio
 		// GracefulStop() waits for active streams which causes deadlocks in tests
 		transport.grpcServer.Stop()
 		lis.Close()
+		// The Serve goroutine logs through t, which panics after the test ends.
 		<-served
 	}
 
@@ -1838,6 +1839,7 @@ func TestTransport_Connect_TokenExpired(t *testing.T) {
 	stream, err := makeConnectRequest(t, client, streamCtx)
 	assertNoError(t, err)
 
+	// Drain updates until the stream errors. The first error is the server's close.
 	errCh := make(chan error, 1)
 	go func() {
 		for {
