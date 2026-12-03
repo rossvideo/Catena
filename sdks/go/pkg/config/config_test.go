@@ -43,6 +43,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -86,7 +87,8 @@ func TestDefaultOptions(t *testing.T) {
 			AuthzEnabled:   true,
 			JwtOptions: JwtValidationOptions{
 				AllowedAlgs:                     nil,
-				Audience:                        "",
+				Audience:                        nil,
+				AudienceMatch:                   AudienceMatchAll,
 				Issuer:                          "",
 				InsecureSkipSignatureValidation: false,
 				Http:                            nil,
@@ -137,7 +139,8 @@ func TestRuntimeOptions_LogValuer(t *testing.T) {
 			AuthzEnabled:   true,
 			JwtOptions: JwtValidationOptions{
 				AllowedAlgs:                     []string{"TESTALG"},
-				Audience:                        "test-audience",
+				Audience:                        []string{"test-audience", "other-audience"},
+				AudienceMatch:                   AudienceMatchAll,
 				Issuer:                          "test-issuer",
 				Leeway:                          12,
 				InsecureSkipSignatureValidation: false,
@@ -239,7 +242,8 @@ func TestRuntimeOptions_LogValuer(t *testing.T) {
 			"authz_enabled":   true,
 			"jwt_validation": map[string]any{
 				"allowed_algs":                       "TESTALG",
-				"audience":                           "test-audience",
+				"audience":                           "test-audience,other-audience",
+				"audience_match":                     "all",
 				"issuer":                             "test-issuer",
 				"leeway":                             json.Number("12"),
 				"insecure_skip_signature_validation": false,
@@ -292,6 +296,88 @@ func TestJwtValidationOptions_ResolvedAllowedAlgs(t *testing.T) {
 
 		if o.AllowedAlgs[0] != "HS256" {
 			t.Fatalf("ResolvedAllowedAlgs() should return a copy, got original mutated: %#v", o.AllowedAlgs)
+		}
+	})
+}
+
+func TestJwtValidationOptions_Validate(t *testing.T) {
+	valid := JwtValidationOptions{
+		Issuer:        "https://issuer.example",
+		Audience:      []string{"catena-api"},
+		AudienceMatch: AudienceMatchAll,
+	}
+
+	t.Run("valid", func(t *testing.T) {
+		if err := valid.Validate(); err != nil {
+			t.Fatalf("Validate() error = %v", err)
+		}
+	})
+
+	t.Run("valid with several audiences", func(t *testing.T) {
+		o := valid
+		o.Audience = []string{"catena-api", "catena-admin"}
+		if err := o.Validate(); err != nil {
+			t.Fatalf("Validate() error = %v", err)
+		}
+	})
+
+	t.Run("valid with audience match any", func(t *testing.T) {
+		o := valid
+		o.AudienceMatch = AudienceMatchAny
+		if err := o.Validate(); err != nil {
+			t.Fatalf("Validate() error = %v", err)
+		}
+	})
+
+	t.Run("Invalid with missing issuer", func(t *testing.T) {
+		o := valid
+		o.Issuer = ""
+		err := o.Validate()
+		wantErr := "jwt issuer is required when authorization is enabled"
+		if err == nil {
+			t.Fatal("Validate() error = nil, want an error")
+		}
+		if !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("Validate() error = %v, want it to mention %q", err, wantErr)
+		}
+	})
+
+	t.Run("Invalid with missing audience", func(t *testing.T) {
+		o := valid
+		o.Audience = nil
+		err := o.Validate()
+		wantErr := "jwt audience is required when authorization is enabled"
+		if err == nil {
+			t.Fatal("Validate() error = nil, want an error")
+		}
+		if !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("Validate() error = %v, want it to mention %q", err, wantErr)
+		}
+	})
+
+	t.Run("Invalid with empty audience entry", func(t *testing.T) {
+		o := valid
+		o.Audience = []string{"catena-api", " "}
+		err := o.Validate()
+		wantErr := "jwt audience must not contain an empty value"
+		if err == nil {
+			t.Fatal("Validate() error = nil, want an error")
+		}
+		if !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("Validate() error = %v, want it to mention %q", err, wantErr)
+		}
+	})
+
+	t.Run("Invalid with unknown audience match", func(t *testing.T) {
+		o := valid
+		o.AudienceMatch = "unknown"
+		err := o.Validate()
+		wantErr := "jwt audience match \"unknown\" is not valid"
+		if err == nil {
+			t.Fatal("Validate() error = nil, want an error")
+		}
+		if !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("Validate() error = %v, want it to mention %q", err, wantErr)
 		}
 	})
 }

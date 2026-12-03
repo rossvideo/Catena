@@ -117,8 +117,8 @@ func registerAuthz(srv catena.Server) {
 			claims, ok := ctx.Token.Claims.(jwt.MapClaims)
 			if ok {
 				for k, v := range claims {
-					if sec, ok := v.(float64); ok && (k == "exp" || k == "iat") {
-						v = time.Unix(int64(sec), 0).UTC().Format(time.RFC3339)
+					if num, ok := v.(float64); ok && (k == "exp" || k == "iat" || k == "nbf") {
+						v = time.Unix(int64(num), 0).UTC().Format(time.RFC3339)
 					}
 					valMap = append(valMap, map[string]any{
 						"key":   k,
