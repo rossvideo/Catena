@@ -179,7 +179,9 @@ func (ctx HandlerContext) HasAnyReadScope() bool {
 // MetadataValues returns all values of the named metadata key, in the order
 // they were received, or nil when the key is absent. The key is matched
 // case-insensitively, so MetadataValues("Request-Start") finds the same values
-// on every transport.
+// on every transport. Custom transports with differently-cased keys must merge
+// them themselves before building the HandlerContext, if they want to guarantee
+// arrival order.
 func (ctx HandlerContext) MetadataValues(key string) []string {
 	return ctx.Metadata[strings.ToLower(key)]
 }
