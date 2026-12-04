@@ -46,7 +46,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -1032,9 +1031,9 @@ func (t *Transport) handleLanguagePackEndpoint(w http.ResponseWriter, r *http.Re
 		}
 
 	case http.MethodPost, http.MethodPut:
-		body, err := io.ReadAll(r.Body)
+		body, err := readRequestBody(r)
 		if err != nil {
-			t.writeError(w, fmt.Errorf("failed to read request body: %w", err))
+			t.writeError(w, err)
 			return
 		}
 
@@ -1120,11 +1119,11 @@ func (t *Transport) handleCommandEndpoint(w http.ResponseWriter, r *http.Request
 	// and validated. We read the body directly rather than trusting
 	// Content-Length, which the server reports as -1 for chunked requests.
 	var payload any
-	body, err := io.ReadAll(r.Body)
+	body, err := readRequestBody(r)
 	r.Body.Close()
 	if err != nil {
 		t.log.Error("failed to read command payload", "error", err)
-		t.writeError(w, fmt.Errorf("failed to read command payload: %w", err))
+		t.writeError(w, err)
 		return
 	}
 	if len(body) > 0 {

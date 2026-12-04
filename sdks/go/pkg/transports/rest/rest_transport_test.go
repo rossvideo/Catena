@@ -1409,7 +1409,7 @@ func TestTransport_ExecuteCommand(t *testing.T) {
 		rec := httptest.NewRecorder()
 		transport.mux.ServeHTTP(rec, req)
 		assertStatus(t, rec, http.StatusBadRequest)
-		const expectedErrorMessage = "failed to read command payload: simulated read error"
+		expectedErrorMessage := errReadBody.Error() + ": " + errSimulatedRead.Error()
 		if errorMsg := assertHasError(t, rec); errorMsg != expectedErrorMessage {
 			t.Errorf("expected error %q, got %q", expectedErrorMessage, errorMsg)
 		}
@@ -3194,6 +3194,24 @@ func TestTransport_LanguagePackDeleteError(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected status 404, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestTransport_LanguagePackBodyReadError(t *testing.T) {
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		t.Run(method, func(t *testing.T) {
+			transport, _ := makeTestTransport(t)
+			req := httptest.NewRequest(method, "/st2138-api/v1/0/language-pack/fr", errReader{})
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			transport.createHttpHandler().ServeHTTP(rec, req)
+
+			assertStatus(t, rec, http.StatusBadRequest)
+			expected := errReadBody.Error() + ": " + errSimulatedRead.Error()
+			if errorMsg := assertHasError(t, rec); errorMsg != expected {
+				t.Errorf("expected error %q, got %q", expected, errorMsg)
+			}
+		})
 	}
 }
 
