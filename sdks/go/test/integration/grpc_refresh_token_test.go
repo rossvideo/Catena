@@ -56,7 +56,7 @@ import (
 // and only stream A is refreshed. Stream B ends with a token-expired error. Stream A outlives the
 // original expiry and still receives broadcast updates.
 func TestGRPC_RefreshToken(t *testing.T) {
-	
+
 	ctx := context.Background()
 
 	// Serve a gRPC transport on a free port with an authz-enabled catena server behind it.
@@ -137,7 +137,9 @@ func TestGRPC_RefreshToken(t *testing.T) {
 	}
 
 	newExp := time.Now().Add(time.Hour)
-	refreshCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", tokenString("sid-a", newExp)))
+	refreshCtx, cancelRefresh := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelRefresh()
+	refreshCtx = metadata.NewOutgoingContext(refreshCtx, metadata.Pairs("authorization", tokenString("sid-a", newExp)))
 	resp, err := client.RefreshToken(refreshCtx, &protos.RefreshTokenPayload{Reason: "extend stream A"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

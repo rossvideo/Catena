@@ -91,8 +91,13 @@ func TestREST_HandleRefreshToken(t *testing.T) {
 	}
 
 	const oid = "refresh/after-expiry"
-	// exp is whole seconds, so truncating first gives a lifetime in (4s, 5s].
-	const origLifetime = 5 * time.Second
+	// Each connect is allowed this long, and the two connects run one after
+	// the other. The original token has to still be valid when refresh is
+	// sent, even if both opens use that full budget. exp is whole seconds,
+	// so truncating first can shorten the lifetime by almost a second; the
+	// extra five seconds covers that and the refresh itself.
+	const openTimeout = 5 * time.Second
+	const origLifetime = 2*openTimeout + 5*time.Second
 	origExp := time.Now().Truncate(time.Second).Add(origLifetime)
 
 	type stream struct {
@@ -115,7 +120,7 @@ func TestREST_HandleRefreshToken(t *testing.T) {
 
 		// The handler registers the connection before it sends the SSE
 		// headers, so Do returning means the stream is registered.
-		openTimer := time.AfterFunc(5*time.Second, cancel)
+		openTimer := time.AfterFunc(openTimeout, cancel)
 		resp, err := client.Do(req)
 		if !openTimer.Stop() {
 			t.Fatalf("timed out waiting for stream %s to open", sid)
