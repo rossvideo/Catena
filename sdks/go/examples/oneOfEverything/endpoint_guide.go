@@ -32,6 +32,7 @@ func logGrpcEndpointGuide(host, sampleAsset string) {
 	logEndpointLine("ParamInfoRequest (all)", fmt.Sprintf("grpcurl -plaintext -d '{\"slot\":0,\"oid_prefix\":\"\",\"recursive\":true}' %s st2138.CatenaService/ParamInfoRequest", host))
 	logEndpointLine("ParamInfoRequest (prefix)", fmt.Sprintf("grpcurl -plaintext -d '{\"slot\":2,\"oid_prefix\":\"struct_example\",\"recursive\":true}' %s st2138.CatenaService/ParamInfoRequest", host))
 	logEndpointLine("Connect", fmt.Sprintf("grpcurl -plaintext -d '{}' %s st2138.CatenaService/Connect", host))
+	logEndpointLine("RefreshToken", fmt.Sprintf("grpcurl -plaintext -H 'authorization: Bearer {token}' -d '{\"reason\":\"token expiring\"}' %s st2138.CatenaService/RefreshToken", host))
 }
 
 func logRestEndpointGuide(sampleAsset string) {
@@ -56,6 +57,7 @@ func logRestEndpointGuide(sampleAsset string) {
 	logEndpointLine("ParamInfoRequest (all)", "GET  /st2138-api/v1/{slot}/param-info/stream")
 	logEndpointLine("ParamInfoRequest (recursive)", "GET  /st2138-api/v1/{slot}/param-info/{oid}/stream?recursive")
 	logEndpointLine("Connect", "GET  /st2138-api/v1/connect")
+	logEndpointLine("RefreshToken", "GET  /st2138-api/v1/access?reason={reason}")
 	log.Info("")
 	log.Info("Demo (non-Catena):")
 	logEndpointLine("Web UI", "GET  /")

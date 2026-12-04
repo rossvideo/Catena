@@ -85,7 +85,7 @@ schema:
 generate: protos schema
 
 # Test targets
-.PHONY: test race coverage coverage-html coverage-lcov coverage-cobertura clean-coverage
+.PHONY: test race integration integration-race coverage coverage-html coverage-lcov coverage-cobertura clean-coverage
 
 # Exclude generated protos and test-only helper packages from tests + coverage accounting
 PROTO_PKG := github.com/rossvideo/catena/sdks/go/pkg/protos
@@ -114,6 +114,28 @@ race: generate
 		-count=$(RACE_COUNT) \
 		$(if $(filter 1,$(VERBOSE)),-v) \
 		$(RACE_PACKAGES)
+
+# Integration tests over real HTTP/SSE and gRPC. They need the integration build
+# tag and live outside ./pkg and ./cmd, so test, race, and coverage never run them.
+INTEGRATION_PACKAGES ?= ./test/integration/...
+INTEGRATION_TIMEOUT ?= 5m
+
+integration: generate
+	$(GOTESTSUM) \
+		-tags=integration \
+		-count=1 \
+		-timeout=$(INTEGRATION_TIMEOUT) \
+		$(if $(filter 1,$(VERBOSE)),-v) \
+		$(INTEGRATION_PACKAGES)
+
+integration-race: generate
+	$(GOTESTSUM) \
+		-tags=integration \
+		-race \
+		-count=$(RACE_COUNT) \
+		-timeout=$(INTEGRATION_TIMEOUT) \
+		$(if $(filter 1,$(VERBOSE)),-v) \
+		$(INTEGRATION_PACKAGES)
 
 coverage: generate | $(COVERAGE_DIR)
 	$(GOTESTSUM) \

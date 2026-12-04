@@ -78,6 +78,7 @@ type HandlerContext struct {
 	authzEnabled bool
 	ctx          context.Context
 	tokenExpiry  time.Time
+	identity     connectionIdentity
 	// requestStart is the parsed Request-Start metadata; requestStartPresent is
 	// false when the metadata was missing or invalid.
 	requestStart        time.Time
