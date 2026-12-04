@@ -281,16 +281,8 @@ func readRequestBody(r *http.Request) ([]byte, error) {
 func ReadAssetRequestJSON(r *http.Request) (*protos.ExternalObjectPayload, error) {
 	defer r.Body.Close()
 
-	contentType := r.Header.Get("Content-Type")
-	if contentType == "" {
-		return nil, fmt.Errorf("missing Content-Type header")
-	}
-	mediaType, _, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		return nil, fmt.Errorf("invalid content type: %s", contentType)
-	}
-	if mediaType != "application/json" {
-		return nil, fmt.Errorf("unsupported content type: %s, expected application/json", mediaType)
+	if err := validateJSONContentType(r.Header.Get("Content-Type")); err != nil {
+		return nil, err
 	}
 
 	data, err := readRequestBody(r)
@@ -302,7 +294,7 @@ func ReadAssetRequestJSON(r *http.Request) (*protos.ExternalObjectPayload, error
 	if err := (protojson.UnmarshalOptions{
 		DiscardUnknown: true,
 	}).Unmarshal(data, payload); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal request body: %w", err)
+		return nil, fmt.Errorf("%w: %w", errMalformedBody, err)
 	}
 	return payload, nil
 }
