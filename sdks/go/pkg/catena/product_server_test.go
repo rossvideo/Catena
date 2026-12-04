@@ -108,7 +108,7 @@ func deviceFromStream(t *testing.T, stream *sliceStream[st2138.DeviceComponent])
 func TestServer_GetDevice_InjectsProduct(t *testing.T) {
 	srv := newTestServer(t, false)
 	srv.RegisterProductStruct(0, testProduct())
-	srv.RegisterGetDeviceHandler(0, func(ctx HandlerContext, req GetDeviceRequest, stream Stream[st2138.DeviceComponent]) StatusResult {
+	srv.RegisterGetDeviceHandler(0, func(ctx HandlerContext, req GetDeviceRequest, stream DeviceStream) StatusResult {
 		// Business logic sends a device with a bogus product that must be
 		// overwritten, plus its own param that must be preserved.
 		device, err := st2138.NewDevice(0).
@@ -117,7 +117,7 @@ func TestServer_GetDevice_InjectsProduct(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewDevice(0).WithParam('product', NewParamString('wrong')).WithParam('brightness', NewParamInt32(50)).Build() failed: %v", err)
 		}
-		if err := stream.Send(st2138.ComponentDevice(&device)); err != nil {
+		if err := stream.SendDevice(device); err != nil {
 			return StatusWithCode(StatusCodeInternal, err.Error())
 		}
 		return StatusWithCode(StatusCodeOk, "")
@@ -149,7 +149,7 @@ func TestServer_GetDevice_InjectsProduct(t *testing.T) {
 func TestServer_GetDevice_ProductParamChunk(t *testing.T) {
 	srv := newTestServer(t, false)
 	srv.RegisterProductStruct(0, testProduct())
-	srv.RegisterGetDeviceHandler(0, func(ctx HandlerContext, req GetDeviceRequest, stream Stream[st2138.DeviceComponent]) StatusResult {
+	srv.RegisterGetDeviceHandler(0, func(ctx HandlerContext, req GetDeviceRequest, stream DeviceStream) StatusResult {
 		wrong, err := st2138.NewParamString("wrong").Build()
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
@@ -162,10 +162,17 @@ func TestServer_GetDevice_ProductParamChunk(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
-		chunks := []st2138.DeviceComponent{
-			st2138.ComponentParam("product", &wrong),
-			st2138.ComponentParam("product/name", &wrongName),
-			st2138.ComponentParam("brightness", &brightness),
+		skeleton, err := st2138.NewDevice(0).Build()
+		if err != nil {
+			t.Fatalf("NewDevice(0).Build() failed: %v", err)
+		}
+		if err := stream.SendDevice(skeleton); err != nil {
+			return StatusWithCode(StatusCodeInternal, err.Error())
+		}
+		chunks := []st2138.Component{
+			st2138.ParamComponent{Oid: "product", Param: wrong},
+			st2138.ParamComponent{Oid: "product/name", Param: wrongName},
+			st2138.ParamComponent{Oid: "brightness", Param: brightness},
 		}
 		for _, chunk := range chunks {
 			if err := stream.Send(chunk); err != nil {
@@ -181,11 +188,10 @@ func TestServer_GetDevice_ProductParamChunk(t *testing.T) {
 		t.Fatalf("expected OK, got %v: %s", res.Code, res.Error)
 	}
 
-	// product and product/name are dropped; only brightness passes through.
-	if len(stream.Items) != 1 {
-		t.Fatalf("expected 1 delivered chunk, got %d", len(stream.Items))
+	if len(stream.Items) != 2 {
+		t.Fatalf("expected 2 delivered chunks, got %d", len(stream.Items))
 	}
-	if got := stream.Items[0].Proto.GetParam().GetOid(); got != "brightness" {
+	if got := stream.Items[1].Proto.GetParam().GetOid(); got != "brightness" {
 		t.Errorf("expected delivered chunk oid 'brightness', got %q", got)
 	}
 }
@@ -194,12 +200,12 @@ func TestServer_GetDevice_ProductParamChunk(t *testing.T) {
 // untouched when no product is registered for the slot.
 func TestServer_GetDevice_NoProductRegistered(t *testing.T) {
 	srv := newTestServer(t, false)
-	srv.RegisterGetDeviceHandler(0, func(ctx HandlerContext, req GetDeviceRequest, stream Stream[st2138.DeviceComponent]) StatusResult {
+	srv.RegisterGetDeviceHandler(0, func(ctx HandlerContext, req GetDeviceRequest, stream DeviceStream) StatusResult {
 		device, err := st2138.NewDevice(0).WithParam("brightness", st2138.NewParamInt32(50)).Build()
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
-		if err := stream.Send(st2138.ComponentDevice(&device)); err != nil {
+		if err := stream.SendDevice(device); err != nil {
 			return StatusWithCode(StatusCodeInternal, err.Error())
 		}
 		return StatusWithCode(StatusCodeOk, "")
@@ -296,9 +302,9 @@ func invokeProductComponent(srv *server, oid string, kind st2138.ComponentKind) 
 func TestServer_GetComponent_Product(t *testing.T) {
 	srv := newTestServer(t, false)
 	srv.RegisterProductStruct(0, testProduct())
-	srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+	srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 		t.Errorf("business-logic GetComponent should not be called for %q", req.Fqoid)
-		return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "should not happen")
+		return nil, StatusWithCode(StatusCodeInternal, "should not happen")
 	})
 
 	// Bare "product" returns the full golden proto.
@@ -362,13 +368,13 @@ func TestServer_GetComponent_ProductNoHandler(t *testing.T) {
 func TestServer_GetComponent_NoProductRegistered(t *testing.T) {
 	srv := newTestServer(t, false)
 	called := false
-	srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+	srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 		called = true
 		p, err := st2138.NewParamString("bl").Build()
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
-		return st2138.ComponentResponseParam(req.Fqoid, &p), StatusWithCode(StatusCodeOk, "")
+		return st2138.ParamComponent{Oid: req.Fqoid, Param: p}, StatusWithCode(StatusCodeOk, "")
 	})
 
 	_, res := invokeProductComponent(srv, "product", st2138.ComponentKindParam)
@@ -386,12 +392,12 @@ func TestServer_GetComponent_ProductOtherKindFallsThrough(t *testing.T) {
 	srv := newTestServer(t, false)
 	srv.RegisterProductStruct(0, testProduct())
 	called := false
-	srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+	srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 		called = true
 		if req.Kind != st2138.ComponentKindMenu || req.Fqoid != "product" {
 			t.Errorf("unexpected args fqoid=%q kind=%v", req.Fqoid, req.Kind)
 		}
-		return st2138.ComponentResponse{}, StatusWithCode(StatusCodeNotFound, "no menu")
+		return nil, StatusWithCode(StatusCodeNotFound, "no menu")
 	})
 
 	_, res := invokeProductComponent(srv, "product", st2138.ComponentKindMenu)
@@ -503,7 +509,7 @@ func TestServer_GetDevice_ProductScope(t *testing.T) {
 		srv := newTestServer(t, true)
 		srv.RegisterProductStruct(0, testProduct())
 		called := false
-		srv.RegisterGetDeviceHandler(0, func(hctx HandlerContext, req GetDeviceRequest, stream Stream[st2138.DeviceComponent]) StatusResult {
+		srv.RegisterGetDeviceHandler(0, func(hctx HandlerContext, req GetDeviceRequest, stream DeviceStream) StatusResult {
 			called = true
 			device, err := st2138.NewDevice(0).
 				WithParam("product", st2138.NewParamString("wrong")).
@@ -511,7 +517,7 @@ func TestServer_GetDevice_ProductScope(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewDevice(0).WithParam('product', NewParamString('wrong')).WithParam('brightness', NewParamInt32(50)).Build() failed: %v", err)
 			}
-			if err := stream.Send(st2138.ComponentDevice(&device)); err != nil {
+			if err := stream.SendDevice(device); err != nil {
 				return StatusWithCode(StatusCodeInternal, err.Error())
 			}
 			return StatusWithCode(StatusCodeOk, "")
@@ -605,9 +611,9 @@ func TestServer_GetComponent_ProductScope(t *testing.T) {
 		t.Run("Mon/"+oid, func(t *testing.T) {
 			srv := newTestServer(t, true)
 			srv.RegisterProductStruct(0, testProduct())
-			srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+			srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 				t.Errorf("business-logic GetComponent should not be called for %q", req.Fqoid)
-				return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "should not happen")
+				return nil, StatusWithCode(StatusCodeInternal, "should not happen")
 			})
 			mockInvokeGateFn(t, srv, EndpointGetComponent, false, monScopeContext(), StatusWithCode(StatusCodeOk, ""))
 			_, res := srv.InvokeGetComponentHandler(TransportContext{}, GetComponentRequest{Slot: 0, Fqoid: oid, Kind: st2138.ComponentKindParam})
@@ -619,9 +625,9 @@ func TestServer_GetComponent_ProductScope(t *testing.T) {
 		t.Run("NonMon/"+oid, func(t *testing.T) {
 			srv := newTestServer(t, true)
 			srv.RegisterProductStruct(0, testProduct())
-			srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+			srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 				t.Errorf("business-logic GetComponent should not be called for %q", req.Fqoid)
-				return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "should not happen")
+				return nil, StatusWithCode(StatusCodeInternal, "should not happen")
 			})
 			mockInvokeGateFn(t, srv, EndpointGetComponent, false, nonMonScopeContext(), StatusWithCode(StatusCodeOk, ""))
 			_, res := srv.InvokeGetComponentHandler(TransportContext{}, GetComponentRequest{Slot: 0, Fqoid: oid, Kind: st2138.ComponentKindParam})
