@@ -40,6 +40,9 @@
 package st2138
 
 import (
+	"fmt"
+	"strconv"
+
 	"google.golang.org/protobuf/proto"
 
 	"github.com/rossvideo/catena/sdks/go/pkg/protos"
@@ -47,17 +50,46 @@ import (
 
 // DetailLevel represents how much of the device model to deliver
 // Mirrors protos.Device_DetailLevel for convenience
-type DetailLevel = protos.Device_DetailLevel
+type DetailLevel protos.Device_DetailLevel
 
 // DetailLevel constants matching the proto enum
 const (
-	DetailLevelFull          DetailLevel = protos.Device_FULL
-	DetailLevelSubscriptions DetailLevel = protos.Device_SUBSCRIPTIONS
-	DetailLevelMinimal       DetailLevel = protos.Device_MINIMAL
-	DetailLevelCommands      DetailLevel = protos.Device_COMMANDS
-	DetailLevelNone          DetailLevel = protos.Device_NONE
-	DetailLevelUnset         DetailLevel = protos.Device_UNSET
+	DetailLevelFull          DetailLevel = DetailLevel(protos.Device_FULL)
+	DetailLevelSubscriptions DetailLevel = DetailLevel(protos.Device_SUBSCRIPTIONS)
+	DetailLevelMinimal       DetailLevel = DetailLevel(protos.Device_MINIMAL)
+	DetailLevelCommands      DetailLevel = DetailLevel(protos.Device_COMMANDS)
+	DetailLevelNone          DetailLevel = DetailLevel(protos.Device_NONE)
+	DetailLevelUnset         DetailLevel = DetailLevel(protos.Device_UNSET)
 )
+
+// IsValid reports whether l is a defined protos.Device_DetailLevel value.
+func (l DetailLevel) IsValid() bool {
+	_, ok := protos.Device_DetailLevel_name[int32(l)]
+	return ok
+}
+
+// String returns the string representation of the detail level.
+func (l DetailLevel) String() string {
+	return protos.Device_DetailLevel(l).String()
+}
+
+// ParseDetailLevel converts s into a DetailLevel. Accepted inputs are
+// a string holding a proto enum name, matched case-sensitively (e.g. "MINIMAL"),
+// or a decimal integer string (e.g. "2").
+func ParseDetailLevel(s string) (DetailLevel, error) {
+	if n, ok := protos.Device_DetailLevel_value[s]; ok {
+		return DetailLevel(n), nil
+	}
+	n, err := strconv.ParseInt(s, 10, 32)
+	if err != nil {
+		return DetailLevelFull, fmt.Errorf("unknown detail level: %q: %w", s, ErrInvalid)
+	}
+	dl := DetailLevel(n)
+	if !dl.IsValid() {
+		return DetailLevelFull, fmt.Errorf("detail level out of range: %d: %w", n, ErrInvalid)
+	}
+	return dl, nil
+}
 
 // Device wraps protos.Device and exposes a fluent builder API.
 // Proto is the underlying proto message; it may be read or replaced directly.
@@ -175,7 +207,7 @@ func (db *DeviceBuilder) WithDetailLevel(level DetailLevel) *DeviceBuilder {
 	if db.err != nil {
 		return db
 	}
-	db.proto.DetailLevel = level
+	db.proto.DetailLevel = protos.Device_DetailLevel(level)
 	return db
 }
 
