@@ -191,7 +191,7 @@ Connection lifecycle details:
 - On connect, the transport registers with the runtime via `RegisterTransportConnection(owner)`.
 - It then forwards each message from `connection.Updates` to the SSE stream.
 - The handler ends the stream when `connection.Done` is closed, and deregisters via `DeregisterConnection(connID)` when it exits. `Done` closes for server shutdown and for token expiry.
-- On token expiry the HTTP status is already `200`, so the handler writes one last SSE error event and ends the stream: `event: error` with `"code": 401`. In dev mode the message is `"JWS token expired"`; otherwise it is `"Unauthorized"`. Server shutdown ends the stream without that event.
+- On token expiry the HTTP status is already `200`, so the handler writes one last SSE error event and ends the stream: `event: error` with `"code": 401`. In dev mode the message is `"Token expired"`; otherwise it is `"Unauthorized"`. Server shutdown ends the stream without that event.
 - A token whose effective expiry (`exp` plus the validator leeway) has already passed is rejected at registration with HTTP 401, and no event stream is started. A token still inside the leeway window is accepted and stays open until that effective expiry. With authorization disabled, the stream has no token expiry.
 - A client keeps a stream open past its token's expiry by calling `GET /st2138-api/v1/access` with a new token before the old one expires (see below). The stream is never reopened.
 - With authorization enabled, `connect` records the connection's identity from the registering token (the `sid` claim, or else `sub` plus `azp`/`client_id`). A token that carries neither is rejected with HTTP 401.

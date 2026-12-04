@@ -160,6 +160,7 @@ func setupTestTransport(t *testing.T, slots []uint16, opts ...testTransportOptio
 		// GracefulStop() waits for active streams which causes deadlocks in tests
 		transport.grpcServer.Stop()
 		lis.Close()
+		// The Serve goroutine logs through t, which panics after the test ends.
 		<-served
 	}
 
@@ -1771,6 +1772,16 @@ func TestTransport_Connect_Shutdown(t *testing.T) {
 	}
 }
 
+// TestTransport_Connect_TokenExpired verifies that a Connect stream is closed
+// with Unauthenticated when the bearer token expires mid-stream.
+//
+// Steps:
+//  1. Build a real server with authz enabled and JWT signature validation skipped.
+//  2. Serve it over bufconn and attach it to the transport.
+//  3. Sign a token with scope "mon" that expires in ~2s.
+//  4. Open a Connect stream using that token in the authorization metadata.
+//  5. Drain the stream and wait for the server to close it on expiry.
+//  6. Check the close status is Unauthenticated with message "Token expired".
 func TestTransport_Connect_TokenExpired(t *testing.T) {
 	ctx := context.Background()
 	lis := bufconn.Listen(bufSize)
@@ -1781,6 +1792,7 @@ func TestTransport_Connect_TokenExpired(t *testing.T) {
 	// A real server owns the connection, so the queue records the expiry close.
 	built, err := catena.NewServer(catena.ServerOptions{
 		AuthzEnabled: true,
+		IsDev:        true, // prod mode sanitizes error messages to the bare code name
 		JwtOptions: catena.JwtValidationOptions{
 			InsecureSkipSignatureValidation: true,
 		},
@@ -1829,6 +1841,7 @@ func TestTransport_Connect_TokenExpired(t *testing.T) {
 	stream, err := makeConnectRequest(t, client, streamCtx)
 	assertNoError(t, err)
 
+	// Drain updates until the stream errors. The first error is the server's close.
 	errCh := make(chan error, 1)
 	go func() {
 		for {
@@ -1854,8 +1867,8 @@ func TestTransport_Connect_TokenExpired(t *testing.T) {
 	if st.Code() != codes.Unauthenticated {
 		t.Errorf("expected Unauthenticated code, got %v", st.Code())
 	}
-	if st.Message() != "JWS token expired" {
-		t.Errorf("expected message %q, got %q", "JWS token expired", st.Message())
+	if st.Message() != "Token expired" {
+		t.Errorf("expected message %q, got %q", "Token expired", st.Message())
 	}
 }
 

@@ -163,7 +163,7 @@ Connection lifecycle details:
 - When a client calls `Connect`, the transport registers with `RegisterTransportConnection(owner)`.
 - The returned `connection.Updates` channel is the source of push updates to forward on the gRPC stream.
 - The transport ends the stream when `connection.Done` is closed, and calls `DeregisterConnection(connID)` when it does. `Done` closes for server shutdown and for token expiry.
-- On token expiry the RPC finishes with `UNAUTHENTICATED` `/ "JWS token expired"`.
+- On token expiry the RPC finishes with `UNAUTHENTICATED` `/ "Token expired"`.
 - A token whose effective expiry (`exp` plus the validator leeway) has already passed is rejected. With authorization disabled, Connect has no token expiry.
 - A client keeps a stream open past its token's expiry by calling `RefreshToken` with a new token before the old one expires. The stream itself is never reopened.
 - With authorization enabled, `Connect` records the connection's identity from the registering token (the `sid` claim, or else `sub` and `azp`/`client_id`). A token that carries neither is rejected.

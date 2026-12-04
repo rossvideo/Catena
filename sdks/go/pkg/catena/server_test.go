@@ -2298,7 +2298,7 @@ func TestServer_InvokeParamInfoHandler(t *testing.T) {
 		if info.GetOid() != "volume" {
 			t.Errorf("derived oid = %q, want %q", info.GetOid(), "volume")
 		}
-		if info.GetType() != st2138.ParamTypeInt32 {
+		if st2138.ParamType(info.GetType()) != st2138.ParamTypeInt32 {
 			t.Errorf("derived type = %v, want INT32", info.GetType())
 		}
 	})
@@ -3217,6 +3217,9 @@ func TestServer_DeregisterConnection_Passthrough(t *testing.T) {
 	}
 }
 
+// TestServer_RegisterTransportConnection_TokenExpiry verifies that registering a transport connection
+// reads the "exp" claim from the access token and stores it on the connection, plus any configured validator leeway.
+// With authz disabled the token is not validated, so no expiry is stored and the connection never expires
 func TestServer_RegisterTransportConnection_TokenExpiry(t *testing.T) {
 	getTokenString := func(t *testing.T, exp time.Time) string {
 		t.Helper()
@@ -3233,7 +3236,7 @@ func TestServer_RegisterTransportConnection_TokenExpiry(t *testing.T) {
 		return signed
 	}
 
-	// Creates a new server with with authz enabled and the given leeway
+	// Creates a new server with authz enabled and the given leeway
 	newServerWithLeeway := func(t *testing.T, leeway time.Duration) *server {
 		t.Helper()
 		built, err := NewServer(ServerOptions{

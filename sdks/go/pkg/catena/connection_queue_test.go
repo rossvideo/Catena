@@ -81,8 +81,11 @@ func stopQueueOnCleanup(t *testing.T, cq connectionQueueInterface) {
 	})
 }
 
-// runConcurrently releases every function at the same moment and waits for all of them.
-func runConcurrently(funcs ...func()) {
+// runConcurrently releases every function at the same moment and waits for all of them,
+// failing the test if they have not all returned within 2 seconds.
+func runConcurrently(t *testing.T, funcs ...func()) {
+	t.Helper()
+
 	var ready, done sync.WaitGroup
 	start := make(chan struct{})
 	ready.Add(len(funcs))
@@ -99,7 +102,18 @@ func runConcurrently(funcs ...func()) {
 
 	ready.Wait()
 	close(start)
-	done.Wait()
+
+	finished := make(chan struct{})
+	go func() {
+		done.Wait()
+		close(finished)
+	}()
+
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("concurrent functions did not return")
+	}
 }
 
 // waitForCleanup waits for every shutdown goroutine spawned by the sweep.
@@ -137,6 +151,9 @@ func TestNewConnectionQueue(t *testing.T) {
 	}
 }
 
+// TestNewConnectionQueueWithOptions_InjectedClock verifies that registration compares the token
+// expiry against the queue's injected clock rather than the wall clock.The clock is frozen, so
+// "expired" and "valid" are decided by which side of the frozen time the token expiry falls on.
 func TestNewConnectionQueueWithOptions_InjectedClock(t *testing.T) {
 	frozenClock := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 
@@ -173,6 +190,9 @@ func TestNewConnectionQueueWithOptions_InjectedClock(t *testing.T) {
 	})
 }
 
+// TestConnectionQueue_Options verifies that the functional options passed to
+// newConnectionQueueWithOptions are applied, and that options left out keep
+// their defaults. A sweep interval of 0 disables the background sweeper.
 func TestConnectionQueue_Options(t *testing.T) {
 	t.Run("applies clock, sweep interval, and grace period", func(t *testing.T) {
 		frozen := time.Date(2026, time.November, 11, 12, 0, 0, 0, time.UTC)
@@ -190,6 +210,7 @@ func TestConnectionQueue_Options(t *testing.T) {
 		}
 	})
 
+	// A nil option in the list is skipped and the options after it still apply.
 	t.Run("ignores a nil option", func(t *testing.T) {
 		grace := time.Millisecond
 		cq := newConnectionQueueWithOptions(0, nil, nil, withExpirySweepInterval(0), withExpiryGracePeriod(grace)).(*connectionQueue)
@@ -202,6 +223,8 @@ func TestConnectionQueue_Options(t *testing.T) {
 		}
 	})
 
+	// Registering a connection with an expiry would normally start the sweeper, but a zero interval turns it off.
+	// Only the interval is set here so the grace period and max connections should be untouched
 	t.Run("does not start the sweeper when the interval is zero", func(t *testing.T) {
 		cq := newConnectionQueueWithOptions(3, nil, withExpirySweepInterval(0)).(*connectionQueue)
 		stopQueueOnCleanup(t, cq)
@@ -375,6 +398,9 @@ func TestConnectionQueue_SetMaxConnections(t *testing.T) {
 	}
 }
 
+// TestConnectionQueue_NotifyUpdate verifies which registered connections receive a pushed update
+// every eligible connection gets it, value updates are filtered by read scope, and connections that are already
+// closing are skipped even while they are still in the queue
 func TestConnectionQueue_NotifyUpdate(t *testing.T) {
 	t.Run("delivers to every connection", func(t *testing.T) {
 		cq := newConnectionQueue(0, nil)
@@ -415,6 +441,7 @@ func TestConnectionQueue_NotifyUpdate(t *testing.T) {
 		checkUpdate("conn2", conn2)
 	})
 
+	// The update is published with the mon scope. Connections that can read mon receive it, and the cfg-only connection does not.
 	t.Run("filters value updates by scope", func(t *testing.T) {
 		cq := newConnectionQueue(0, nil)
 		owner := &stubTransport{tb: t}
@@ -516,8 +543,8 @@ func TestConnectionQueue_NotifyUpdate(t *testing.T) {
 			t.Fatalf("register open connection: %v", res)
 		}
 
-		// shutdownConnection closes Done, then blocks until the connectionderegisters
-		// Nothing deregisters it yet, so the connection stays in the connection quque in its closing state
+		// shutdownConnection closes Done, then blocks until the connection deregisters.
+		// Nothing deregisters it yet, so the connection stays in the queue in its closing state.
 		shutdownDone := make(chan struct{})
 		go func() {
 			defer close(shutdownDone)
@@ -592,6 +619,9 @@ func TestConnectionQueue_Shutdown_RejectsNewConnections(t *testing.T) {
 	}
 }
 
+// TestConnectionQueue_Shutdown_StopsExpirySweeper covers the lifecycle of the
+// background expiry sweeper goroutine: it starts lazily only when a connection has an expiry,
+// and shutdown stops it and waits for it to exit.
 func TestConnectionQueue_Shutdown_StopsExpirySweeper(t *testing.T) {
 	// shutdown waits for the sweeper to exit, so a sweeper that never stops would
 	// hang it. The timeout is a separate wrapper around the call, to detect a hang, so a leaked
@@ -626,8 +656,8 @@ func TestConnectionQueue_Shutdown_StopsExpirySweeper(t *testing.T) {
 		return cq.expirySweeperStarted
 	}
 
-	// These tests use non-zero sweep intervals to check that the background sweeper goroutine starts and stops
-	// The token expires are an hour away so nothing actually expires
+	// These tests use non-zero sweep intervals to check that the background sweeper goroutine starts and stops.
+	// The token expiries are an hour away so nothing actually expires.
 	t.Run("sweeper exits when the queue shuts down", func(t *testing.T) {
 		cq := newConnectionQueueWithOptions(0, nil, withExpirySweepInterval(5*time.Millisecond)).(*connectionQueue)
 
@@ -847,32 +877,33 @@ func TestConnectionQueue_LoggerSilent(t *testing.T) {
 	}
 }
 
+// TestConnectionCloseReason_String verifies the log-friendly name of each close
+// reason, including the fallback for a value outside the defined set.
 func TestConnectionCloseReason_String(t *testing.T) {
-	t.Run("none", func(t *testing.T) {
-		if got := CloseReasonNone.String(); got != "none" {
-			t.Errorf("CloseReasonNone.String() = %q, want %q", got, "none")
-		}
-	})
+	tests := []struct {
+		name   string
+		reason ConnectionCloseReason
+		want   string
+	}{
+		{"none", CloseReasonNone, "none"},
+		{"shutdown", CloseReasonShutdown, "shutdown"},
+		{"expired", CloseReasonExpired, "expired"},
+		{"unknown", ConnectionCloseReason(99), "unknown"},
+	}
 
-	t.Run("shutdown", func(t *testing.T) {
-		if got := CloseReasonShutdown.String(); got != "shutdown" {
-			t.Errorf("CloseReasonShutdown.String() = %q, want %q", got, "shutdown")
-		}
-	})
-
-	t.Run("expired", func(t *testing.T) {
-		if got := CloseReasonExpired.String(); got != "expired" {
-			t.Errorf("CloseReasonExpired.String() = %q, want %q", got, "expired")
-		}
-	})
-
-	t.Run("unknown", func(t *testing.T) {
-		if got := ConnectionCloseReason(99).String(); got != "unknown" {
-			t.Errorf("ConnectionCloseReason(99).String() = %q, want %q", got, "unknown")
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.reason.String(); got != tt.want {
+				t.Errorf("ConnectionCloseReason(%d).String() = %q, want %q", tt.reason, got, tt.want)
+			}
+		})
+	}
 }
 
+// TestConnection_RecordCloseReason verifies that the first close reason wins.
+// Recording a reason is what marks a connection as closing, so a second
+// attempt (for example, an expiry after shutdown already claimed it) is
+// refused and the original reason is kept.
 func TestConnection_RecordCloseReason(t *testing.T) {
 	t.Run("records reason when not closing", func(t *testing.T) {
 		conn := &Connection{}
@@ -895,6 +926,10 @@ func TestConnection_RecordCloseReason(t *testing.T) {
 	})
 }
 
+// TestConnectionQueue_SetConnectionExpiryWithMutexHeld verifies the locked
+// variant used on the registration path. The test takes cq.mu itself around
+// each call, as callers do. An expiry is only stored for a connection that is
+// registered and not already closing.
 func TestConnectionQueue_SetConnectionExpiryWithMutexHeld(t *testing.T) {
 	t.Run("sets expiry on registered connection", func(t *testing.T) {
 		cq := newConnectionQueue(0, nil).(*connectionQueue)
@@ -957,6 +992,8 @@ func TestConnectionQueue_SetConnectionExpiryWithMutexHeld(t *testing.T) {
 	})
 }
 
+// TestConnectionQueue_SetConnectionExpiry verifies the wrapper that takes
+// cq.mu itself, for callers that do not already hold the queue lock.
 func TestConnectionQueue_SetConnectionExpiry(t *testing.T) {
 	t.Run("sets expiry on registered connection", func(t *testing.T) {
 		cq := newConnectionQueue(0, nil).(*connectionQueue)
@@ -1220,7 +1257,7 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 				newExpiry := clock.Now().Add(time.Hour)
 
 				var matched, swept int
-				runConcurrently(
+				runConcurrently(t,
 					func() { matched = cq.refreshConnections(identityA, newExpiry, refreshed) },
 					func() {
 						clock.Advance(2 * time.Minute)
@@ -1287,7 +1324,7 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 				}()
 
 				var matched int
-				runConcurrently(
+				runConcurrently(t,
 					func() { matched = cq.refreshConnections(identityA, newExpiry, refreshed) },
 					func() { cq.shutdown(context.Background()) },
 				)
@@ -1474,7 +1511,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 	})
 
 	// Once shutdown has claimed a connection, a sweep must not also try to close it.
-	// The connection should keep CloseReasonShutdown even if its token has expired aswell
+	// The connection should keep CloseReasonShutdown even if its token has expired as well.
 	t.Run("skips connections while the queue is shutting down", func(t *testing.T) {
 		clock := newManualClock(time.Date(2026, time.November, 11, 12, 0, 0, 0, time.UTC))
 		cq := newConnectionQueueWithOptions(0, nil,
@@ -1674,6 +1711,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 		// The client disconnects (deregisters) at the same time a sweep
 		// marks the connection to be expired.
 		t.Run("deregister racing with the sweep", func(t *testing.T) {
+			var sweepWins, deregisterWins int
 			for i := 0; i < 200; i++ {
 				clock := newManualClock(raceStart)
 				cq := newConnectionQueueWithOptions(0, nil,
@@ -1695,7 +1733,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				clock.Advance(2 * time.Minute)
 
 				swept := -1
-				runConcurrently(
+				runConcurrently(t,
 					func() { swept = cq.sweepExpiredConnections() },
 					func() { cq.deregisterConnection(conn.ID) },
 				)
@@ -1704,6 +1742,11 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				// deregister already removed the connection.
 				if swept != 0 && swept != 1 {
 					t.Fatalf("iteration %d: sweep = %d, want 0 or 1", i, swept)
+				}
+				if swept == 1 {
+					sweepWins++
+				} else {
+					deregisterWins++
 				}
 				waitForCleanup(t, cq)
 
@@ -1714,10 +1757,13 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 					t.Fatalf("iteration %d: connection released %d times, want 1", i, got)
 				}
 			}
+			t.Logf("winners: sweep=%d deregister=%d", sweepWins, deregisterWins)
+			t.Logf("sweep won %.1f%%", 100*float64(sweepWins)/float64(sweepWins+deregisterWins))
 		})
 
 		// A token refresh extends the expiry while the sweep is running
 		t.Run("setConnectionExpiry racing with the sweep", func(t *testing.T) {
+			var refreshWins, sweepWins int
 			for i := 0; i < 200; i++ {
 				clock := newManualClock(raceStart)
 				cq := newConnectionQueueWithOptions(0, nil,
@@ -1736,7 +1782,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 
 				var swept int
 				var extended bool
-				runConcurrently(
+				runConcurrently(t,
 					func() { swept = cq.sweepExpiredConnections() },
 					func() { extended = cq.setConnectionExpiry(conn, newExpiry) },
 				)
@@ -1747,6 +1793,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				// setConnectionExpiry refuse the refresh.
 				reason, expiry := readState(cq, conn)
 				if extended {
+					refreshWins++
 					if swept != 0 || reason != CloseReasonNone {
 						t.Fatalf("iteration %d: refresh accepted but swept=%d reason=%s", i, swept, reason)
 					}
@@ -1762,6 +1809,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 
 					cq.deregisterConnection(conn.ID)
 				} else {
+					sweepWins++
 					if swept != 1 || reason != CloseReasonExpired {
 						t.Fatalf("iteration %d: refresh rejected but swept=%d reason=%s", i, swept, reason)
 					}
@@ -1778,10 +1826,13 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 					t.Fatalf("iteration %d: connection count = %d, want 0", i, cq.connectionCount())
 				}
 			}
+			t.Logf("winners: refresh=%d sweep=%d", refreshWins, sweepWins)
+			t.Logf("sweep won %.1f%%", 100*float64(sweepWins)/float64(refreshWins+sweepWins))
 		})
 
 		// The queue is shut down while the sweep loop is expiring the connection
 		t.Run("shutdown racing with the sweep loop", func(t *testing.T) {
+			var sweepWins, shutdownWins int
 			for i := 0; i < 100; i++ {
 				clock := newManualClock(raceStart)
 				cq := newConnectionQueueWithOptions(0, nil,
@@ -1800,41 +1851,24 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 					cq.deregisterConnection(conn.ID)
 				}()
 
-				shutdownDone := make(chan struct{})
-				var raced sync.WaitGroup
-				raced.Add(2)
-				start := make(chan struct{})
-
-				// The clock advanced before the shutdown to expire the connection
-				// This is detected by the sweep loop that is running concurrently in the background
-				go func() {
-					defer raced.Done()
-					<-start
-					clock.Advance(2 * time.Minute)
-				}()
-
-				// The shutdown races with the sweep loop that is running
-				go func() {
-					defer raced.Done()
-					<-start
-
-					// Vary the delay so shutdown lands before, during and after a sweep tick.
-					time.Sleep(time.Duration(i%10) * 200 * time.Microsecond)
-
-					cq.shutdown(context.Background())
-					close(shutdownDone)
-				}()
-				close(start)
-
-				select {
-				case <-shutdownDone:
-				case <-time.After(2 * time.Second):
-					t.Fatalf("iteration %d: shutdown did not return", i)
-				}
-				raced.Wait()
+				runConcurrently(t,
+					// Advancing the clock expires the connection, which the
+					// sweep loop running in the background then detects.
+					func() { clock.Advance(2 * time.Minute) },
+					func() {
+						// Vary the delay so shutdown lands before, during and after a sweep tick.
+						time.Sleep(time.Duration(i%10) * 200 * time.Microsecond)
+						cq.shutdown(context.Background())
+					},
+				)
 
 				reason, _ := readState(cq, conn)
-				if reason != CloseReasonExpired && reason != CloseReasonShutdown {
+				switch reason {
+				case CloseReasonExpired:
+					sweepWins++
+				case CloseReasonShutdown:
+					shutdownWins++
+				default:
 					t.Fatalf("iteration %d: close reason = %s, want expired or shutdown", i, reason)
 				}
 
@@ -1848,6 +1882,8 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				}
 
 			}
+			t.Logf("winners: sweep=%d shutdown=%d", sweepWins, shutdownWins)
+			t.Logf("sweep won %.1f%%", 100*float64(sweepWins)/float64(sweepWins+shutdownWins))
 		})
 
 		// Registering a connection with an expiry starts the sweeper. If that
@@ -1855,6 +1891,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 		// the new sweeper would never be stopped. The queue prevents this by
 		// refusing to start a sweeper once shuttingDown is set.
 		t.Run("registration racing with shutdown does not leave a sweeper behind", func(t *testing.T) {
+			var registrationWins, shutdownWins int
 			for i := 0; i < 200; i++ {
 				cq := newConnectionQueueWithOptions(0, nil,
 					withExpirySweepInterval(time.Millisecond),
@@ -1862,7 +1899,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				).(*connectionQueue)
 
 				var registered *Connection
-				runConcurrently(
+				runConcurrently(t,
 					func() {
 						// Create and register a connection that would start the sweeper
 						time.Sleep(time.Duration(i%10) * 100 * time.Microsecond)
@@ -1889,18 +1926,24 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 
 				// A connection that registered in time must have been closed by the shutdown.
 				if registered != nil {
+					registrationWins++
 					select {
 					case <-registered.Done:
 					case <-time.After(2 * time.Second):
 						t.Fatalf("iteration %d: registered connection was not closed by shutdown", i)
 					}
+				} else {
+					shutdownWins++
 				}
 			}
+			t.Logf("winners: registration=%d shutdown=%d", registrationWins, shutdownWins)
+			t.Logf("registration won %.1f%%", 100*float64(registrationWins)/float64(registrationWins+shutdownWins))
 		})
 
 		// One transport shuts down its own connections while a sweep expires one of them. Owner A's expired
 		// connection must be closed exactly once by whichever wins. Owner B's connection has no expiry and a different so its untouched
 		t.Run("shutdownOwner racing with the sweep", func(t *testing.T) {
+			var sweepWins, shutdownOwnerWins int
 			for i := 0; i < 200; i++ {
 				clock := newManualClock(raceStart)
 				cq := newConnectionQueueWithOptions(0, nil,
@@ -1931,14 +1974,19 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 
 				clock.Advance(2 * time.Minute)
 
-				runConcurrently(
+				runConcurrently(t,
 					func() { cq.sweepExpiredConnections() },
 					func() { cq.shutdownOwner(context.Background(), ownerA) },
 				)
 				waitForCleanup(t, cq)
 
 				reasonA, _ := readState(cq, connA)
-				if reasonA != CloseReasonExpired && reasonA != CloseReasonShutdown {
+				switch reasonA {
+				case CloseReasonExpired:
+					sweepWins++
+				case CloseReasonShutdown:
+					shutdownOwnerWins++
+				default:
 					t.Fatalf("iteration %d: close reason = %s, want expired or shutdown", i, reasonA)
 				}
 				select {
@@ -1965,6 +2013,8 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 
 				cq.deregisterConnection(connB.ID)
 			}
+			t.Logf("winners: sweep=%d shutdownOwner=%d", sweepWins, shutdownOwnerWins)
+			t.Logf("sweep won %.1f%%", 100*float64(sweepWins)/float64(sweepWins+shutdownOwnerWins))
 		})
 	})
 }
