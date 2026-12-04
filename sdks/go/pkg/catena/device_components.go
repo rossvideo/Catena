@@ -57,13 +57,13 @@ import (
 // Internal if a Send fails (a failed Send stops the stream immediately).
 //
 // Menu-group metadata (display name, order) stays on the skeleton because a
-// ComponentMenu chunk carries only the menu itself; each group's menus are
+// MenuComponent carries only the menu itself; each group's menus are
 // emitted as "group/menu" chunks that clients merge back into their group.
 //
 // The component chunks reference the device's protos rather than copying them,
 // so the device must not be mutated until the call returns. Handlers that want
-// to hand-pick their own chunking can call the st2138.ComponentXxx
-// constructors directly instead.
+// to hand-pick their own chunking can call stream.SendDevice and stream.Send
+// with st2138 Component values directly instead.
 func DeviceComponentsForRequest(device *st2138.Device, stream DeviceStream) StatusResult {
 	if device == nil || device.Proto == nil {
 		return StatusWithCode(StatusCodeInternal, "invalid device")

@@ -127,8 +127,8 @@ func main() {
 
 	srv.RegisterGetDeviceHandler(slot, func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.DeviceStream) catena.StatusResult {
 		ctx.Logger().Info("GetDevice", "slot", req.Slot)
-		// A small device fits in a single component; large devices may stream
-		// several (see the oneOfEverything example).
+		// A small device is sent whole; large devices may send a skeleton
+		// followed by components (see the oneOfEverything example).
 		device, err := buildDevice()
 		if err != nil {
 			return catena.StatusWithCode(catena.StatusCodeInternal, "failed to build device: "+err.Error())

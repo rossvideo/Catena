@@ -110,8 +110,8 @@ func (nullStream[T]) Send(chunk T) error { return nil }
 //   - Device chunks: with mon, the SDK-managed product param is injected
 //     (overwriting any product param the business logic added); without mon,
 //     any product param is stripped.
-//   - ComponentParam chunks targeting product or product/*: always dropped
-//     (Send returns nil so the handler keeps streaming). The SDK owns the
+//   - Param chunks targeting product or product/*: always dropped (Send
+//     returns nil so the handler keeps streaming). The SDK owns the
 //     product struct and already delivers it on the Device chunk when the
 //     caller holds mon, so a standalone product chunk is never needed.
 type productDeviceStream struct {

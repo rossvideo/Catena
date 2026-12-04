@@ -58,19 +58,21 @@ type GetDeviceRequest struct {
 }
 
 // DeviceHandler streams the device model for a slot (GetDevice /
-// DeviceRequest). A small device is typically emitted as a single
-// st2138.ComponentDevice chunk through stream.Send; a large one may be broken
-// into a ComponentDevice skeleton followed by ComponentParam /
-// ComponentConstraint / ComponentMenu / ComponentCommand /
-// ComponentLanguagePack chunks that fill in the pieces. The handler returns a
+// DeviceRequest). The handler first sends the device through
+// stream.SendDevice, a small device typically goes whole in that one call,
+// and may then send st2138.Component values (st2138.ParamComponent,
+// ConstraintComponent, MenuComponent, CommandComponent, LanguagePackComponent)
+// through stream.Send to fill in the pieces of a skeleton. SendDevice must be
+// called first and exactly once; see DeviceStream. The handler returns a
 // terminal StatusResult: Ok once every chunk has been sent, or an error status
-// (e.g. StatusCodeNotFound) when the slot has no device to report. A Send
-// error means the chunk could not be delivered - the client may have
+// (e.g. StatusCodeNotFound) when the slot has no device to report. Returning
+// Ok without calling SendDevice is reported to the client as StatusCodeInternal.
+// A send error means the chunk could not be delivered - the client may have
 // disconnected, the transport hit an encoding or write failure, or the server
 // is shutting down (the SDK wraps the stream so Send fails once shutdown
 // begins) - so the handler should stop and return. A handler that can produce
-// a whole st2138.Device can delegate the chunking to
-// DeviceComponentsForRequest in device_components.go.
+// a whole st2138.Device can delegate the chunking to DeviceComponentsForRequest
+// in device_components.go.
 type DeviceHandler func(ctx HandlerContext, req GetDeviceRequest, stream DeviceStream) StatusResult
 
 // GetValueRequest carries the arguments of a GetValue request.
@@ -99,10 +101,12 @@ type GetComponentRequest struct {
 
 // GetComponentHandler returns a single device component (param, constraint,
 // menu, command, or language pack) at fqoid for a slot, selected by kind. It
-// returns the component with an Ok status, or a zero ComponentResponse with an
-// error status (e.g. StatusCodeNotFound for an unknown fqoid). ComponentKindUnused
-// is not a valid request; the SDK rejects it with StatusCodeInvalidArgument
-// before the handler runs.
+// returns the component (e.g. st2138.ParamComponent) with an Ok status, or a
+// nil Component with an error status (e.g. StatusCodeNotFound for an unknown
+// fqoid). Returning Ok with a nil Component, or with a Component whose Kind
+// does not match req.Kind, is reported to the client as StatusCodeInternal.
+// ComponentKindUnused is not a valid request; the SDK rejects it with
+// StatusCodeInvalidArgument before the handler runs.
 //
 // A PARAM response is also how the SDK serves the on-the-wire GetParam
 // endpoint, and how it derives GetValue and ParamInfo when those handlers are

@@ -44,10 +44,10 @@ import (
 
 // DeviceComponent wraps protos.DeviceComponent, one chunk of a streamed
 // DeviceRequest response. A small device model is typically sent as a single
-// ComponentDevice chunk; a large one may be broken into a ComponentDevice
-// skeleton followed by ComponentParam / ComponentConstraint / ComponentMenu /
-// ComponentCommand / ComponentLanguagePack chunks that fill in the pieces.
-// Proto is the underlying proto message; it may be read or replaced directly.
+// Device chunk; a large one may be broken into a Device skeleton followed by
+// Component chunks that fill in the pieces. Build one with DeviceComponentOf
+// or DeviceComponentOfDevice. Proto is the underlying proto message; it may be
+// read or replaced directly.
 type DeviceComponent struct {
 	Proto *protos.DeviceComponent
 }
@@ -98,35 +98,55 @@ func (ck ComponentKind) String() string {
 
 // ComponentResponse wraps protos.ComponentResponse, the unary GetComponent
 // result. It is the addressable subset of DeviceComponent: a param, shared
-// constraint, menu, command, or language pack. Proto is the underlying proto
-// message; it may be read or replaced directly.
+// constraint, menu, command, or language pack. Build one with
+// ComponentResponseOf. Proto is the underlying proto message; it may be read
+// or replaced directly.
 type ComponentResponse struct {
 	Proto *protos.ComponentResponse
 }
 
+// Component is one addressable piece of a device model: a ParamComponent,
+// ConstraintComponent, MenuComponent, CommandComponent, or
+// LanguagePackComponent. It is what a GetComponent handler returns and what a
+// GetDevice handler streams after the device.
 type Component interface {
 	// Kind reports which ComponentKind the component is.
 	Kind() ComponentKind
 	deviceComponent() *protos.DeviceComponent
 	componentResponse() *protos.ComponentResponse
 }
+
+// ParamComponent is one parameter descriptor. Oid locates the param within
+// device["params"] (e.g. "monitor" or "monitor/eq").
 type ParamComponent struct {
 	Oid   string
 	Param Param
 }
+
+// ConstraintComponent is one shared constraint. Oid is relative to the
+// device's top-level constraints object.
 type ConstraintComponent struct {
 	Oid        string
 	Constraint Constraint
 }
+
+// MenuComponent is one menu. Oid identifies the menu relative to the device's
+// top-level menu-groups object as "menu-group-name/menu-name", e.g.
+// "status/vendor_info".
 type MenuComponent struct {
 	Oid  string
 	Menu Menu
 }
+
+// CommandComponent is one command descriptor. Oid locates the command within
+// device["commands"].
 type CommandComponent struct {
 	Oid     string
 	Command Param
 }
 
+// LanguagePackComponent is one language pack. Language is the language code
+// that identifies the pack (e.g. "en").
 type LanguagePackComponent struct {
 	Language string
 	Pack     *protos.LanguagePack
@@ -140,10 +160,13 @@ var (
 	_ Component = LanguagePackComponent{}
 )
 
+// DeviceComponentOf wraps a component as a DeviceComponent chunk.
 func DeviceComponentOf(c Component) DeviceComponent {
 	return DeviceComponent{Proto: c.deviceComponent()}
 }
 
+// DeviceComponentOfDevice wraps a whole device model (or the top-level
+// skeleton of one) as a DeviceComponent chunk.
 func DeviceComponentOfDevice(d Device) DeviceComponent {
 	return DeviceComponent{
 		Proto: &protos.DeviceComponent{
@@ -152,6 +175,7 @@ func DeviceComponentOfDevice(d Device) DeviceComponent {
 	}
 }
 
+// ComponentResponseOf wraps a component as a GetComponent response.
 func ComponentResponseOf(c Component) ComponentResponse {
 	return ComponentResponse{Proto: c.componentResponse()}
 }

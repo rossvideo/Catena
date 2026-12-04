@@ -16,24 +16,25 @@ func registerProductStructs(srv catena.Server, state *ExampleState) {
 }
 
 func registerDeviceHandlers(srv catena.Server, counter *CounterState, state *ExampleState) {
-	// GetDeviceHandler streams the device descriptor for a slot as
-	// DeviceComponent chunks. Build the descriptor from the same data model
-	// your app uses at runtime; this example rebuilds per request so "value"
-	// fields stay current. Two chunking styles are shown:
+	// GetDeviceHandler streams the device descriptor for a slot: the device
+	// first through stream.SendDevice, then any components through
+	// stream.Send. Build the descriptor from the same data model your app uses
+	// at runtime; this example rebuilds per request so "value" fields stay
+	// current. Two chunking styles are shown:
 	//
-	//   - Slot 0 assembles its chunks by hand with the st2138.ComponentXxx
-	//     constructors — the "extra fancy" form for handlers that want full
-	//     control over what goes in each chunk.
+	//   - Slot 0 sends its components by hand as st2138.MenuComponent /
+	//     ParamComponent / CommandComponent values — the "extra fancy" form
+	//     for handlers that want full control over what goes in each chunk.
 	//   - Slots 1 and 2 build a whole st2138.Device and delegate the chunking
 	//     to catena.DeviceComponentsForRequest — the everyday form, where
-	//     business logic never touches the DeviceComponent protos. (A small
-	//     model could also be sent as a single ComponentDevice chunk carrying
-	//     the whole device; see the hello_world example.)
+	//     business logic never touches the Component protos. (A small
+	//     model could also be sent whole with a single stream.SendDevice
+	//     call; see the hello_world example.)
 
 	// Slot 0: hand-rolled chunking. First the device skeleton (slot metadata,
 	// scopes, and menu-group shells), then one chunk per menu, param, and
 	// command. The chunks are built from the same slotZero* pieces
-	// buildDeviceDefinition composes (the GetComponent / ParamInfo handlers use
+	// buildDeviceDefinition composes (the GetComponent / ParamInfo handlers use it)
 	srv.RegisterGetDeviceHandler(0, func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.DeviceStream) catena.StatusResult {
 		ctx.Logger().Info("GetDevice", "slot", req.Slot)
 		device, err := applySlotZeroMenuGroups(slotZeroSkeleton(), false).Build()
@@ -98,8 +99,8 @@ func registerDeviceHandlers(srv catena.Server, counter *CounterState, state *Exa
 
 // slotZeroSkeleton returns slot 0's device minus its params, commands, and
 // menus/menuGroups: slot metadata, access scopes, and menu-group shells (display name and
-// order only). The GetDevice handler sends it as the leading ComponentDevice
-// chunk; the menus themselves are streamed as ComponentMenu chunks (see
+// order only). The GetDevice handler sends it first with stream.SendDevice;
+// the menus themselves are streamed as MenuComponent values (see
 // slotZeroMenus) and the params and commands as their own chunks.
 func slotZeroSkeleton() *st2138.DeviceBuilder {
 	deviceBuilder := st2138.NewDevice(0).
@@ -113,7 +114,7 @@ func slotZeroSkeleton() *st2138.DeviceBuilder {
 }
 
 // slotZeroMenus returns slot 0's menus keyed by "group/menu", the oid form a
-// ComponentMenu chunk carries; clients merge each menu back into its group
+// MenuComponent carries; clients merge each menu back into its group
 // shell on the skeleton. buildDeviceDefinition attaches them the same way.
 func slotZeroMenus() map[string]*st2138.MenuBuilder {
 	return map[string]*st2138.MenuBuilder{

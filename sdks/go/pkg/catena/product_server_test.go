@@ -143,7 +143,7 @@ func TestServer_GetDevice_InjectsProduct(t *testing.T) {
 }
 
 // TestServer_GetDevice_ProductParamChunk verifies the SDK's product policy on
-// standalone ComponentParam chunks: chunks targeting product or product/* are
+// standalone ParamComponent chunks: chunks targeting product or product/* are
 // dropped, since the SDK owns the product struct and already delivers it on
 // the Device chunk.
 func TestServer_GetDevice_ProductParamChunk(t *testing.T) {
@@ -162,6 +162,7 @@ func TestServer_GetDevice_ProductParamChunk(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
+		// Must SendDevice first or Send on the chunks will fail.
 		skeleton, err := st2138.NewDevice(0).Build()
 		if err != nil {
 			t.Fatalf("NewDevice(0).Build() failed: %v", err)

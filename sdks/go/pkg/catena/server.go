@@ -167,12 +167,13 @@ type Server interface {
 	// pasted directly into application code in another package.
 
 	// RegisterGetDeviceHandler registers the GetDevice handler for a slot. The
-	// handler streams device components through stream.Send, stops on a Send
-	// error, and returns a terminal status; see [DeviceHandler].
+	// handler sends the device through stream.SendDevice, then any components
+	// through stream.Send, stops on a send error, and returns a terminal
+	// status; see [DeviceHandler].
 	//
 	// Handler signature:
 	//
-	//	func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.Stream[st2138.DeviceComponent]) catena.StatusResult
+	//	func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.DeviceStream) catena.StatusResult
 	RegisterGetDeviceHandler(slot uint16, handler DeviceHandler)
 
 	// RegisterGetValueHandler registers the GetValue handler for a slot.
@@ -198,7 +199,7 @@ type Server interface {
 	//
 	// Handler signature:
 	//
-	//	func(ctx catena.HandlerContext, req catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult)
+	//	func(ctx catena.HandlerContext, req catena.GetComponentRequest) (st2138.Component, catena.StatusResult)
 	RegisterGetComponentHandler(slot uint16, handler GetComponentHandler)
 
 	// RegisterSetValueHandler registers the SetValue handler for a slot. The
@@ -1023,10 +1024,14 @@ func (s *server) InvokeGetValueHandler(transportContext TransportContext, req Ge
 		})
 }
 
+// paramFromComponent extracts the Param from a kind-PARAM component. A nil
+// component, one that is not a ParamComponent, or one whose param proto is
+// nil is Internal: the handler reported success without returning the
+// requested component.
 func paramFromComponent(c st2138.Component) (st2138.Param, StatusResult) {
 	pc, ok := c.(st2138.ParamComponent)
 	if !ok || pc.Param.Proto == nil {
-		return st2138.Param{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned nil param")
+		return st2138.Param{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned invalid param")
 	}
 	return pc.Param, StatusWithCode(StatusCodeOk, "")
 }
