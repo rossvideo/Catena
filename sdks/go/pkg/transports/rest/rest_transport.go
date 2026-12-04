@@ -1039,7 +1039,7 @@ func (t *Transport) handleLanguagePackEndpoint(w http.ResponseWriter, r *http.Re
 
 		pack := &protos.LanguagePack{}
 		if err := protojson.Unmarshal(body, pack); err != nil {
-			t.writeHTTPStatusResult(w, catena.StatusWithCode(catena.StatusCodeInvalidArgument, "invalid language pack request body"))
+			t.writeError(w, fmt.Errorf("%w: %w", errMalformedBody, err))
 			return
 		}
 

@@ -3216,15 +3216,31 @@ func TestTransport_LanguagePackBodyReadError(t *testing.T) {
 }
 
 func TestTransport_LanguagePackInvalidJSON(t *testing.T) {
-	transport, _ := makeTestTransport(t)
+	const path = "/st2138-api/v1/0/language-pack/fr"
+	const body = `{invalid json}`
 
-	rec := makeRequest(t, transport, http.MethodPost, "/st2138-api/v1/0/language-pack/fr", `{invalid json}`)
+	t.Run("dev mode shows unmarshal detail", func(t *testing.T) {
+		transport, _ := makeTestTransport(t)
+		rec := makeRequest(t, transport, http.MethodPost, path, body)
 
-	assertStatus(t, rec, http.StatusBadRequest)
-	const expectedErrorMessage = "invalid language pack request body"
-	if errorMsg := assertHasError(t, rec); errorMsg != expectedErrorMessage {
-		t.Errorf("expected error %q, got %q", expectedErrorMessage, errorMsg)
-	}
+		assertStatus(t, rec, http.StatusBadRequest)
+		prefix := errMalformedBody.Error() + ":"
+		if errorMsg := assertHasError(t, rec); !strings.HasPrefix(errorMsg, prefix) {
+			t.Errorf("expected error prefix %q, got %q", prefix, errorMsg)
+		}
+	})
+
+	t.Run("non-dev mode hides detail", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := makeRequest(t, transport, http.MethodPost, path, body)
+
+		assertStatus(t, rec, http.StatusBadRequest)
+		expected := http.StatusText(http.StatusBadRequest)
+		if errorMsg := assertHasError(t, rec); errorMsg != expected {
+			t.Errorf("expected error %q, got %q", expected, errorMsg)
+		}
+	})
 }
 
 func TestTransport_LanguagePackMissingLanguage(t *testing.T) {
