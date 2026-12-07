@@ -229,9 +229,9 @@ func WriteProtoJSON(w http.ResponseWriter, msg proto.Message, statusCode int) er
 	return writeErr
 }
 
-// statusError is an unexported sentinel for a request-parse failure. status is
-// the HTTP code writeError maps the sentinel to. Wrap it with %w when the
-// failure has extra detail so errors.Is still matches the sentinel.
+// statusError is an unexported sentinel carrying the HTTP status writeError
+// should return. Wrap it with %w when the failure has extra detail so errors.Is
+// still matches the sentinel.
 type statusError struct {
 	status int
 	msg    string
@@ -246,6 +246,7 @@ var (
 	errReadBody             = &statusError{status: http.StatusBadRequest, msg: "failed to read request body"}
 	errMalformedBody        = &statusError{status: http.StatusBadRequest, msg: "failed to unmarshal request body"}
 	errInvalidValue         = &statusError{status: http.StatusBadRequest, msg: "invalid value"}
+	errMethodNotAllowed     = &statusError{status: http.StatusMethodNotAllowed, msg: "method not allowed"}
 )
 
 // validateJSONContentType checks that contentType is application/json. A

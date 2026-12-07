@@ -307,17 +307,13 @@ func (t *Transport) writeError(w http.ResponseWriter, err error) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
-// writeHTTPMethodNotAllowed writes HTTP 405 with a JSON error body. Method
-// enforcement is a transport-only concern, so it bypasses StatusCode entirely.
-// 405 is not in ST 2138-12, but is emitted here for HTTP correctness when a
-// route is reached with the wrong method.
+// writeHTTPMethodNotAllowed writes HTTP 405 by passing a wrapped
+// errMethodNotAllowed to writeError. Method enforcement is a transport-only
+// concern, so it bypasses StatusCode entirely. 405 is not in ST 2138-12, but
+// is emitted here for HTTP correctness when a route is reached with the wrong
+// method. msg stays in the error chain, so dev mode still shows it.
 func (t *Transport) writeHTTPMethodNotAllowed(w http.ResponseWriter, msg string) {
-	w.WriteHeader(http.StatusMethodNotAllowed)
-	if t.isDevMode() {
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
-	} else {
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": http.StatusText(http.StatusMethodNotAllowed)})
-	}
+	t.writeError(w, fmt.Errorf("%w: %s", errMethodNotAllowed, msg))
 }
 
 // writeHTTPStatusResultNoBody writes a StatusResult to the HTTP response,
