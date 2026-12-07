@@ -306,6 +306,7 @@ func (t *Transport) writeError(w http.ResponseWriter, err error) {
 		msg = err.Error()
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }

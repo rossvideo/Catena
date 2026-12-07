@@ -1896,6 +1896,7 @@ func TestWriteError(t *testing.T) {
 		transport.writeError(rec, errors.New(unknown))
 
 		assertStatus(t, rec, http.StatusInternalServerError)
+		assertContentType(t, rec, "application/json")
 		expected := http.StatusText(http.StatusInternalServerError)
 		if got := assertHasError(t, rec); got != expected {
 			t.Errorf("expected error %q, got %q", expected, got)
@@ -1908,6 +1909,7 @@ func TestWriteError(t *testing.T) {
 		transport.writeError(rec, errors.New(unknown))
 
 		assertStatus(t, rec, http.StatusInternalServerError)
+		assertContentType(t, rec, "application/json")
 		if got := assertHasError(t, rec); got != unknown {
 			t.Errorf("expected error %q, got %q", unknown, got)
 		}
@@ -1917,12 +1919,13 @@ func TestWriteError(t *testing.T) {
 		transport, runtime := makeTestTransport(t)
 		runtime.Dev = false
 		rec := httptest.NewRecorder()
-	
+
 		// MaxBytesError is checked before statusError, so wrapping it in errReadBody must stay 413.
 		err := fmt.Errorf("%w: %w", errReadBody, &http.MaxBytesError{Limit: 1})
 		transport.writeError(rec, err)
 
 		assertStatus(t, rec, http.StatusRequestEntityTooLarge)
+		assertContentType(t, rec, "application/json")
 		expected := http.StatusText(http.StatusRequestEntityTooLarge)
 		if got := assertHasError(t, rec); got != expected {
 			t.Errorf("expected error %q, got %q", expected, got)
@@ -1936,6 +1939,7 @@ func TestWriteError(t *testing.T) {
 		transport.writeError(rec, fmt.Errorf("detail: %w", errUnsupportedMediaType))
 
 		assertStatus(t, rec, http.StatusUnsupportedMediaType)
+		assertContentType(t, rec, "application/json")
 		expected := http.StatusText(http.StatusUnsupportedMediaType)
 		if got := assertHasError(t, rec); got != expected {
 			t.Errorf("expected error %q, got %q", expected, got)
@@ -1952,6 +1956,7 @@ func TestWriteHTTPMethodNotAllowed(t *testing.T) {
 		transport.writeHTTPMethodNotAllowed(rec, detail)
 
 		assertStatus(t, rec, http.StatusMethodNotAllowed)
+		assertContentType(t, rec, "application/json")
 		expected := errMethodNotAllowed.Error() + ": " + detail
 		if errorMsg := assertHasError(t, rec); errorMsg != expected {
 			t.Errorf("expected error %q, got %q", expected, errorMsg)
@@ -1965,6 +1970,7 @@ func TestWriteHTTPMethodNotAllowed(t *testing.T) {
 		transport.writeHTTPMethodNotAllowed(rec, detail)
 
 		assertStatus(t, rec, http.StatusMethodNotAllowed)
+		assertContentType(t, rec, "application/json")
 		expected := http.StatusText(http.StatusMethodNotAllowed)
 		if errorMsg := assertHasError(t, rec); errorMsg != expected {
 			t.Errorf("expected error %q, got %q", expected, errorMsg)
@@ -2558,6 +2564,7 @@ func TestWriteDeviceResult_MarshalError(t *testing.T) {
 		transport.writeDeviceResult(rec, device, http.StatusOK)
 
 		assertStatus(t, rec, http.StatusInternalServerError)
+		assertContentType(t, rec, "application/json")
 		const prefix = "failed to marshal device response:"
 		if got := assertHasError(t, rec); !strings.HasPrefix(got, prefix) {
 			t.Errorf("expected error prefix %q, got %q", prefix, got)
@@ -2571,6 +2578,7 @@ func TestWriteDeviceResult_MarshalError(t *testing.T) {
 		transport.writeDeviceResult(rec, device, http.StatusOK)
 
 		assertStatus(t, rec, http.StatusInternalServerError)
+		assertContentType(t, rec, "application/json")
 		expected := http.StatusText(http.StatusInternalServerError)
 		if got := assertHasError(t, rec); got != expected {
 			t.Errorf("expected error %q, got %q", expected, got)
@@ -2589,6 +2597,7 @@ func TestWriteAssetResult_MarshalError(t *testing.T) {
 		transport.writeAssetResult(rec, asset, http.StatusOK)
 
 		assertStatus(t, rec, http.StatusInternalServerError)
+		assertContentType(t, rec, "application/json")
 		const prefix = "failed to marshal asset response:"
 		if got := assertHasError(t, rec); !strings.HasPrefix(got, prefix) {
 			t.Errorf("expected error prefix %q, got %q", prefix, got)
@@ -2603,6 +2612,7 @@ func TestWriteAssetResult_MarshalError(t *testing.T) {
 		transport.writeAssetResult(rec, asset, http.StatusOK)
 
 		assertStatus(t, rec, http.StatusInternalServerError)
+		assertContentType(t, rec, "application/json")
 		expected := http.StatusText(http.StatusInternalServerError)
 		if got := assertHasError(t, rec); got != expected {
 			t.Errorf("expected error %q, got %q", expected, got)
