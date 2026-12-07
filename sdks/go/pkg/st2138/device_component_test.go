@@ -79,38 +79,38 @@ type componentCase struct {
 }
 
 // fromDevice extracts the oid and payload from a DeviceComponent.
-func fromDevice(c *protos.DeviceComponent) (string, any) {
+func fromDevice(c *protos.DeviceComponent) (ComponentKind, string, any) {
 	switch c.GetKind().(type) {
 	case *protos.DeviceComponent_Param:
-		return c.GetParam().GetOid(), c.GetParam().GetParam()
+		return ComponentKindParam, c.GetParam().GetOid(), c.GetParam().GetParam()
 	case *protos.DeviceComponent_SharedConstraint:
-		return c.GetSharedConstraint().GetOid(), c.GetSharedConstraint().GetConstraint()
+		return ComponentKindConstraint, c.GetSharedConstraint().GetOid(), c.GetSharedConstraint().GetConstraint()
 	case *protos.DeviceComponent_Menu:
-		return c.GetMenu().GetOid(), c.GetMenu().GetMenu()
+		return ComponentKindMenu, c.GetMenu().GetOid(), c.GetMenu().GetMenu()
 	case *protos.DeviceComponent_Command:
-		return c.GetCommand().GetOid(), c.GetCommand().GetCommand()
+		return ComponentKindCommand, c.GetCommand().GetOid(), c.GetCommand().GetCommand()
 	case *protos.DeviceComponent_LanguagePack:
-		return c.GetLanguagePack().GetLanguage(), c.GetLanguagePack().GetLanguagePack()
+		return ComponentKindLanguagePack, c.GetLanguagePack().GetLanguage(), c.GetLanguagePack().GetLanguagePack()
 	default:
-		return "", nil
+		return ComponentKindUnused, "", nil
 	}
 }
 
 // fromResponse extracts the oid and payload from a ComponentResponse.
-func fromResponse(c *protos.ComponentResponse) (string, any) {
+func fromResponse(c *protos.ComponentResponse) (ComponentKind, string, any) {
 	switch c.GetKind().(type) {
 	case *protos.ComponentResponse_Param:
-		return c.GetParam().GetOid(), c.GetParam().GetParam()
+		return ComponentKindParam, c.GetParam().GetOid(), c.GetParam().GetParam()
 	case *protos.ComponentResponse_SharedConstraint:
-		return c.GetSharedConstraint().GetOid(), c.GetSharedConstraint().GetConstraint()
+		return ComponentKindConstraint, c.GetSharedConstraint().GetOid(), c.GetSharedConstraint().GetConstraint()
 	case *protos.ComponentResponse_Menu:
-		return c.GetMenu().GetOid(), c.GetMenu().GetMenu()
+		return ComponentKindMenu, c.GetMenu().GetOid(), c.GetMenu().GetMenu()
 	case *protos.ComponentResponse_Command:
-		return c.GetCommand().GetOid(), c.GetCommand().GetCommand()
+		return ComponentKindCommand, c.GetCommand().GetOid(), c.GetCommand().GetCommand()
 	case *protos.ComponentResponse_LanguagePack:
-		return c.GetLanguagePack().GetLanguage(), c.GetLanguagePack().GetLanguagePack()
+		return ComponentKindLanguagePack, c.GetLanguagePack().GetLanguage(), c.GetLanguagePack().GetLanguagePack()
 	default:
-		return "", nil
+		return ComponentKindUnused, "", nil
 	}
 }
 
@@ -187,9 +187,9 @@ func TestComponent_Kind(t *testing.T) {
 func TestDeviceComponentOf(t *testing.T) {
 	for _, tc := range componentCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
-			oid, payload := fromDevice(DeviceComponentOf(tc.component).Proto)
-			if payload == nil {
-				t.Fatalf("DeviceComponentOf(%T) produced the wrong oneof case", tc.component)
+			kind, oid, payload := fromDevice(DeviceComponentOf(tc.component).Proto)
+			if kind != tc.kind {
+				t.Fatalf("DeviceComponentOf(%T) produced the wrong kind, got %v, want %v", tc.component, kind, tc.kind)
 			}
 			if oid != tc.oid {
 				t.Errorf("oid = %q, want %q", oid, tc.oid)
@@ -204,9 +204,9 @@ func TestDeviceComponentOf(t *testing.T) {
 func TestComponentResponseOf(t *testing.T) {
 	for _, tc := range componentCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
-			oid, payload := fromResponse(ComponentResponseOf(tc.component).Proto)
-			if payload == nil {
-				t.Fatalf("ComponentResponseOf(%T) produced the wrong oneof case", tc.component)
+			kind, oid, payload := fromResponse(ComponentResponseOf(tc.component).Proto)
+			if kind != tc.kind {
+				t.Fatalf("ComponentResponseOf(%T) produced the wrong kind, got %v, want %v", tc.component, kind, tc.kind)
 			}
 			if oid != tc.oid {
 				t.Errorf("oid = %q, want %q", oid, tc.oid)
