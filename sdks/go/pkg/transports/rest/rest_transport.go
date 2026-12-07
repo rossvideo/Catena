@@ -285,12 +285,15 @@ func isAssetWriteEndpoint(r *http.Request) bool {
 	return len(parts) >= 4 && parts[0] == "st2138-api" && parts[1] == "v1" && parts[3] == "asset"
 }
 
-// writeError maps a request-parsing error onto one HTTP response.
-// *http.MaxBytesError is 413. A statusError sentinel uses the code it carries.
-// Anything else is 400. Dev mode writes err.Error(); otherwise the body is
-// the standard status text.
+// writeError is the REST transport's general error writer. *http.MaxBytesError
+// is 413. A *statusError uses the status it carries. Anything else is 500.
+// Dev mode writes err.Error(); otherwise the body is the standard status text.
+//
+// Do not wrap one statusError inside another. errors.AsType returns the first
+// match, so the outer status would win. *http.MaxBytesError is matched first,
+// so a max-body failure wrapped in errReadBody stays 413.
 func (t *Transport) writeError(w http.ResponseWriter, err error) {
-	status := http.StatusBadRequest
+	status := http.StatusInternalServerError
 
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		status = http.StatusRequestEntityTooLarge

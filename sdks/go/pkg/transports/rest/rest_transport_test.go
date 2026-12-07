@@ -1886,6 +1886,63 @@ func TestWriteHTTPResult_Error(t *testing.T) {
 	}
 }
 
+func TestWriteError(t *testing.T) {
+	const unknown = "unexpected failure"
+
+	t.Run("default", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := httptest.NewRecorder()
+		transport.writeError(rec, errors.New(unknown))
+
+		assertStatus(t, rec, http.StatusInternalServerError)
+		expected := http.StatusText(http.StatusInternalServerError)
+		if got := assertHasError(t, rec); got != expected {
+			t.Errorf("expected error %q, got %q", expected, got)
+		}
+	})
+
+	t.Run("dev mode", func(t *testing.T) {
+		transport, _ := makeTestTransport(t)
+		rec := httptest.NewRecorder()
+		transport.writeError(rec, errors.New(unknown))
+
+		assertStatus(t, rec, http.StatusInternalServerError)
+		if got := assertHasError(t, rec); got != unknown {
+			t.Errorf("expected error %q, got %q", unknown, got)
+		}
+	})
+
+	t.Run("too large", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := httptest.NewRecorder()
+	
+		// MaxBytesError is checked before statusError, so wrapping it in errReadBody must stay 413.
+		err := fmt.Errorf("%w: %w", errReadBody, &http.MaxBytesError{Limit: 1})
+		transport.writeError(rec, err)
+
+		assertStatus(t, rec, http.StatusRequestEntityTooLarge)
+		expected := http.StatusText(http.StatusRequestEntityTooLarge)
+		if got := assertHasError(t, rec); got != expected {
+			t.Errorf("expected error %q, got %q", expected, got)
+		}
+	})
+
+	t.Run("status", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := httptest.NewRecorder()
+		transport.writeError(rec, fmt.Errorf("detail: %w", errUnsupportedMediaType))
+
+		assertStatus(t, rec, http.StatusUnsupportedMediaType)
+		expected := http.StatusText(http.StatusUnsupportedMediaType)
+		if got := assertHasError(t, rec); got != expected {
+			t.Errorf("expected error %q, got %q", expected, got)
+		}
+	})
+}
+
 func TestWriteHTTPMethodNotAllowed(t *testing.T) {
 	const detail = "only PUT allowed"
 
