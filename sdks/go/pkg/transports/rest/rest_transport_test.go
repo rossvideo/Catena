@@ -2546,6 +2546,70 @@ func TestWriteAssetResult_WriteError(t *testing.T) {
 	assertStatus(t, rec, http.StatusOK)
 }
 
+func TestWriteDeviceResult_MarshalError(t *testing.T) {
+	device, err := st2138.NewDevice(0).WithParam("label", st2138.NewParamString("\xff")).Build()
+	if err != nil {
+		t.Fatalf("build device: %v", err)
+	}
+
+	t.Run("dev mode shows the marshal cause", func(t *testing.T) {
+		transport, _ := makeTestTransport(t)
+		rec := httptest.NewRecorder()
+		transport.writeDeviceResult(rec, device, http.StatusOK)
+
+		assertStatus(t, rec, http.StatusInternalServerError)
+		const prefix = "failed to marshal device response:"
+		if got := assertHasError(t, rec); !strings.HasPrefix(got, prefix) {
+			t.Errorf("expected error prefix %q, got %q", prefix, got)
+		}
+	})
+
+	t.Run("non-dev mode uses the status text", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := httptest.NewRecorder()
+		transport.writeDeviceResult(rec, device, http.StatusOK)
+
+		assertStatus(t, rec, http.StatusInternalServerError)
+		expected := http.StatusText(http.StatusInternalServerError)
+		if got := assertHasError(t, rec); got != expected {
+			t.Errorf("expected error %q, got %q", expected, got)
+		}
+	})
+}
+
+func TestWriteAssetResult_MarshalError(t *testing.T) {
+	asset := st2138.Asset{Proto: &protos.ExternalObjectPayload{
+		Payload: &protos.DataPayload{Metadata: map[string]string{"name": "\xff"}},
+	}}
+
+	t.Run("dev mode shows the marshal cause", func(t *testing.T) {
+		transport, _ := makeTestTransport(t)
+		rec := httptest.NewRecorder()
+		transport.writeAssetResult(rec, asset, http.StatusOK)
+
+		assertStatus(t, rec, http.StatusInternalServerError)
+		const prefix = "failed to marshal asset response:"
+		if got := assertHasError(t, rec); !strings.HasPrefix(got, prefix) {
+			t.Errorf("expected error prefix %q, got %q", prefix, got)
+		}
+		assertBodyNotContains(t, rec, "Asset payload is missing")
+	})
+
+	t.Run("non-dev mode uses the status text", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := httptest.NewRecorder()
+		transport.writeAssetResult(rec, asset, http.StatusOK)
+
+		assertStatus(t, rec, http.StatusInternalServerError)
+		expected := http.StatusText(http.StatusInternalServerError)
+		if got := assertHasError(t, rec); got != expected {
+			t.Errorf("expected error %q, got %q", expected, got)
+		}
+	})
+}
+
 func TestWriteHTTPResult_WithError_NonDev(t *testing.T) {
 	rec := httptest.NewRecorder()
 	result := catena.StatusResult{Code: catena.StatusCodeNotFound, Error: "internal detail"}

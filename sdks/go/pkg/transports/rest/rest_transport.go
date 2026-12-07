@@ -361,7 +361,6 @@ func (t *Transport) writeValueResult(w http.ResponseWriter, value st2138.Value, 
 
 	if err := WriteProtoJSON(w, protoValue, httpStatus); err != nil {
 		t.log.Error("failed to write value response", "error", err)
-		w.WriteHeader(http.StatusInternalServerError)
 	}
 }
 
@@ -375,9 +374,7 @@ func (t *Transport) writeDeviceResult(w http.ResponseWriter, device st2138.Devic
 	b, err := MarshalDeviceJSON(device.Proto)
 	if err != nil {
 		t.log.Error("failed to marshal device response", "error", err)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": "failed to marshal device response"})
+		t.writeError(w, fmt.Errorf("failed to marshal device response: %w", err))
 		return
 	}
 
@@ -398,9 +395,8 @@ func (t *Transport) writeAssetResult(w http.ResponseWriter, asset st2138.Asset, 
 
 	jsonData, err := MarshalAssetJSON(protoAsset)
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": "Asset payload is missing"})
+		t.log.Error("failed to marshal asset response", "error", err)
+		t.writeError(w, fmt.Errorf("failed to marshal asset response: %w", err))
 		return
 	}
 
@@ -1026,7 +1022,6 @@ func (t *Transport) handleLanguagePackEndpoint(w http.ResponseWriter, r *http.Re
 		}
 		if err := WriteProtoJSON(w, component, http.StatusOK); err != nil {
 			t.log.Error("failed to write language pack response", "error", err)
-			w.WriteHeader(http.StatusInternalServerError)
 		}
 
 	case http.MethodPost, http.MethodPut:
