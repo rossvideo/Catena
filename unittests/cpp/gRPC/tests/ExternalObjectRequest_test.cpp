@@ -273,16 +273,15 @@ TEST_F(gRPCExternalObjectRequestTests, ExternalObjectRequest_FileNotFound) {
 }
 
 /*
- * TEST 2.2 - ExternalObjectRequest OID validation - missing '/' prefix.
+ * TEST 2.2 - ExternalObjectRequest accepts an OID without a leading '/'.
  */
-TEST_F(gRPCExternalObjectRequestTests, ExternalObjectRequest_MissingSlashPrefix) {
-    // Initialize request payload with OID missing '/' prefix
-    initPayload("test_file_no_slash.txt");
-    
-    // Set expected error with hint about missing '/' prefix - includes function signature
-    expRc_ = catena::exception_with_status("virtual void catena::gRPC::ExternalObjectRequest::proceed(bool)\nfile 'test_file_no_slash.txt' not found. HINT: Make sure oid starts with '/' prefix.", catena::StatusCode::NOT_FOUND);
-    
-    // Send the RPC
+TEST_F(gRPCExternalObjectRequestTests, ExternalObjectRequest_NoLeadingSlash) {
+    std::string testContent = "This is test file content for external object.";
+    createTestFile("/test_file.txt", testContent);
+
+    initPayload("test_file.txt");
+    expPayload(testContent, digestNormal_);
+
     testRPC();
 }
 

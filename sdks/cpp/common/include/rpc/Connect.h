@@ -169,7 +169,7 @@ class Connect : public IConnect {
                     std::lock_guard<std::mutex> res_lock(mtx_);
                     res_.Clear();
                     res_.set_slot(slot);
-                    res_.mutable_value()->set_oid(oid);    
+                    res_.mutable_value()->set_oid(catena::withoutLeadingSlash(oid));
                     st2138::Value* value = res_.mutable_value()->mutable_value();
             
                     catena::exception_with_status rc{"", catena::StatusCode::OK};
