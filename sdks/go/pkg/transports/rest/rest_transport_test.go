@@ -1886,6 +1886,35 @@ func TestWriteHTTPResult_Error(t *testing.T) {
 	}
 }
 
+func TestWriteHTTPMethodNotAllowed(t *testing.T) {
+	const detail = "only PUT allowed"
+
+	t.Run("dev mode keeps the per-call message", func(t *testing.T) {
+		transport, _ := makeTestTransport(t)
+		rec := httptest.NewRecorder()
+		transport.writeHTTPMethodNotAllowed(rec, detail)
+
+		assertStatus(t, rec, http.StatusMethodNotAllowed)
+		expected := errMethodNotAllowed.Error() + ": " + detail
+		if errorMsg := assertHasError(t, rec); errorMsg != expected {
+			t.Errorf("expected error %q, got %q", expected, errorMsg)
+		}
+	})
+
+	t.Run("non-dev mode uses the status text", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := httptest.NewRecorder()
+		transport.writeHTTPMethodNotAllowed(rec, detail)
+
+		assertStatus(t, rec, http.StatusMethodNotAllowed)
+		expected := http.StatusText(http.StatusMethodNotAllowed)
+		if errorMsg := assertHasError(t, rec); errorMsg != expected {
+			t.Errorf("expected error %q, got %q", expected, errorMsg)
+		}
+	})
+}
+
 func TestWriteHTTPStatusResult(t *testing.T) {
 	rec := httptest.NewRecorder()
 	result := catena.StatusResult{Code: catena.StatusCodeOk}
