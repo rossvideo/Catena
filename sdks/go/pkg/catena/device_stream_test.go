@@ -123,4 +123,17 @@ func TestDeviceStream(t *testing.T) {
 			t.Fatalf("Send error = %v, want %v", err, wantErr)
 		}
 	})
+
+	t.Run("Inner errors don't set deviceSent", func(t *testing.T) {
+		wantErr := errors.New("inner failed")
+		inner := &sliceStream[st2138.DeviceComponent]{Err: wantErr, FailAfter: 0}
+		stream := &deviceStream{inner: inner}
+
+		if err := stream.SendDevice(device); !errors.Is(err, wantErr) {
+			t.Fatalf("SendDevice error = %v, want %v", err, wantErr)
+		}
+		if stream.deviceSent {
+			t.Fatalf("deviceSent = true, want false")
+		}
+	})
 }

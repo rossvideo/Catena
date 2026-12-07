@@ -77,8 +77,11 @@ func (s *deviceStream) SendDevice(d st2138.Device) error {
 	if s.deviceSent {
 		return ErrDeviceAlreadySent
 	}
+	if err := s.inner.Send(st2138.DeviceComponentOfDevice(d)); err != nil {
+		return err
+	}
 	s.deviceSent = true
-	return s.inner.Send(st2138.DeviceComponentOfDevice(d))
+	return nil
 }
 
 // Send sends c as one component chunk.
