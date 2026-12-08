@@ -76,18 +76,27 @@ func deriveConnectionIdentity(token *jwt.Token) (connectionIdentity, error) {
 	}
 
 	// Extract and return the connection identity if sid is available
-	if sid, _ := claims["sid"].(string); sid != "" {
+	if raw, exists := claims["sid"]; exists {
+		sid, ok := raw.(string)
+		if !ok || sid == "" {
+			return connectionIdentity{}, errors.New("sid claim is empty or not a string")
+		}
 		return connectionIdentity{sid: sid}, nil
 	}
 
-	//  Use sub and clientId if sid is not available
+	// Use sub and clientId if sid is absent
 	sub, _ := claims["sub"].(string)
-	clientId, _ := claims["azp"].(string)
-	if clientId == "" {
-		// Use client_id claim if azp is not available
+	var clientId string
+	if raw, exists := claims["azp"]; exists {
+		azp, ok := raw.(string)
+		if !ok || azp == "" {
+			return connectionIdentity{}, errors.New("azp claim is empty or not a string")
+		}
+		clientId = azp
+	} else {
+		// Use client_id claim if azp is absent
 		clientId, _ = claims["client_id"].(string)
 	}
-
 	if sub == "" || clientId == "" {
 		return connectionIdentity{}, errors.New("sub or clientId are empty")
 	}

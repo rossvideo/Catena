@@ -158,6 +158,36 @@ func TestDeriveConnectionIdentity(t *testing.T) {
 			t.Errorf("expected zero identity, got %+v", got)
 		}
 	})
+
+	t.Run("Empty sid returns error without falling back", func(t *testing.T) {
+		token := newToken(jwt.MapClaims{
+			"sid": "",
+			"sub": "user-1",
+			"azp": "client-1",
+		})
+		got, err := deriveConnectionIdentity(token)
+		if err == nil {
+			t.Fatal("expected error for empty sid, got nil")
+		}
+		if got != (connectionIdentity{}) {
+			t.Errorf("expected zero identity, got %+v", got)
+		}
+	})
+
+	t.Run("Empty azp returns error without falling back", func(t *testing.T) {
+		token := newToken(jwt.MapClaims{
+			"sub":       "user-1",
+			"azp":       "",
+			"client_id": "client-2",
+		})
+		got, err := deriveConnectionIdentity(token)
+		if err == nil {
+			t.Fatal("expected error for empty azp, got nil")
+		}
+		if got != (connectionIdentity{}) {
+			t.Errorf("expected zero identity, got %+v", got)
+		}
+	})
 }
 
 func TestConnectionIdentity_Kind(t *testing.T) {
