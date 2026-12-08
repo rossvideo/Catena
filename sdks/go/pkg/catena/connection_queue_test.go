@@ -1494,7 +1494,7 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 		// The queue is shut down while the sweep loop is expiring the connection
 		t.Run("shutdown racing with the sweep loop", func(t *testing.T) {
 			var sweepWins, shutdownWins int
-			for i := 0; i < 100; i++ {
+			for i := 0; i < 200; i++ {
 				clock := newManualClock(raceStart)
 				cq := newConnectionQueueWithOptions(0, nil,
 					withClock(clock.Now),
@@ -1563,7 +1563,6 @@ func TestConnectionQueue_SweepExpiredConnections(t *testing.T) {
 				runConcurrently(t,
 					func() {
 						// Create and register a connection that would start the sweeper
-						time.Sleep(time.Duration(i%10) * 100 * time.Microsecond)
 						conn, res := cq.registerOwnedConnection(&stubTransport{tb: t}, HandlerContext{tokenExpiry: time.Now().Add(time.Minute)}, nil)
 
 						if res.Code == StatusCodeOk {
