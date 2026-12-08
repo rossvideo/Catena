@@ -302,9 +302,8 @@ func TestJwtValidationOptions_ResolvedAllowedAlgs(t *testing.T) {
 
 func TestJwtValidationOptions_Validate(t *testing.T) {
 	valid := JwtValidationOptions{
-		Issuer:        "https://issuer.example",
-		Audience:      []string{"catena-api"},
-		AudienceMatch: AudienceMatchAll,
+		Issuer:   "https://issuer.example",
+		Audience: []string{"catena-api"},
 	}
 
 	t.Run("valid", func(t *testing.T) {
@@ -324,6 +323,14 @@ func TestJwtValidationOptions_Validate(t *testing.T) {
 	t.Run("valid with audience match any", func(t *testing.T) {
 		o := valid
 		o.AudienceMatch = AudienceMatchAny
+		if err := o.Validate(); err != nil {
+			t.Fatalf("Validate() error = %v", err)
+		}
+	})
+
+	t.Run("valid with audience match all", func(t *testing.T) {
+		o := valid
+		o.AudienceMatch = AudienceMatchAll
 		if err := o.Validate(); err != nil {
 			t.Fatalf("Validate() error = %v", err)
 		}

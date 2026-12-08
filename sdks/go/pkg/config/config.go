@@ -222,7 +222,8 @@ type JwtValidationOptions struct {
 
 // Validate checks that all necessary JWT validation options are set.
 // Issuer and at least one Audience are required, with or without signature
-// validation. AudienceMatch must be set to either AudienceMatchAny or AudienceMatchAll.
+// validation. AudienceMatch must be set to either AudienceMatchAny or AudienceMatchAll,
+// empty will default to AudienceMatchAll.
 func (o JwtValidationOptions) Validate() error {
 	var errs []error
 	if strings.TrimSpace(o.Issuer) == "" {
@@ -234,6 +235,8 @@ func (o JwtValidationOptions) Validate() error {
 		errs = append(errs, errors.New("jwt audience must not contain an empty value: check JwtOptions.Audience (--jwt-audience)"))
 	}
 	switch o.AudienceMatch {
+	case "":
+		o.AudienceMatch = AudienceMatchAll
 	case AudienceMatchAny, AudienceMatchAll:
 	default:
 		errs = append(errs, fmt.Errorf("jwt audience match %q is not valid (valid: %s, %s)", o.AudienceMatch, AudienceMatchAny, AudienceMatchAll))
