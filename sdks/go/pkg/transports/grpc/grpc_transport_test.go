@@ -565,9 +565,19 @@ func TestTransport_DeviceRequest_PassesFields(t *testing.T) {
 			},
 		},
 		{
-			name:    "UnsetPassedAsIs",
+			name:    "UnknownButWellFormedLanguage", // Pass language code along so long as format is correct
+			payload: &protos.DeviceRequestPayload{Slot: 0, Language: "xx"},
+			want:    catena.GetDeviceRequest{Slot: 0, Language: "xx"},
+		},
+		{
+			name:    "UnsetPassedAsIs", // Unset detail level should be unmutated
 			payload: &protos.DeviceRequestPayload{Slot: 0, DetailLevel: protos.Device_UNSET},
 			want:    catena.GetDeviceRequest{Slot: 0, DetailLevel: st2138.DetailLevelUnset},
+		},
+		{
+			name:    "InvalidLanguage", // Transports do no validation, no error should occur
+			payload: &protos.DeviceRequestPayload{Slot: 0, Language: "xx-YY"},
+			want:    catena.GetDeviceRequest{Slot: 0, Language: "xx-YY"},
 		},
 		{
 			name:    "Defaults",

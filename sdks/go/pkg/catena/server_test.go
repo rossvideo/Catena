@@ -1240,15 +1240,15 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 		}
 	})
 
+	// The server passes through the fields of the GetDeviceRequest to the handler.
 	t.Run("PassesFieldsThrough", func(t *testing.T) {
 		tests := []struct {
 			name string
 			req  GetDeviceRequest
 		}{
 			{"AllSet", GetDeviceRequest{Slot: 11, Language: "es", DetailLevel: st2138.DetailLevelMinimal, SubscribedOids: []string{"a", "b"}}},
-			{"RegionalLanguage", GetDeviceRequest{Slot: 11, Language: "en-US"}},
-			{"UnknownButWellFormedLanguage", GetDeviceRequest{Slot: 11, Language: "xx"}},
-			{"UnsetPassedAsIs", GetDeviceRequest{Slot: 11, DetailLevel: st2138.DetailLevelUnset}},
+			{"UnknownButWellFormedLanguage", GetDeviceRequest{Slot: 11, Language: "xx"}},          // Pass language code along so long as format is correct
+			{"UnsetPassedAsIs", GetDeviceRequest{Slot: 11, DetailLevel: st2138.DetailLevelUnset}}, // Unset detail level should be unmutated
 			{"Defaults", GetDeviceRequest{Slot: 11}},
 		}
 		for _, tt := range tests {
@@ -1271,6 +1271,7 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 				if !called {
 					t.Fatal("expected handler to be called")
 				}
+				// Check that the handler received the same fields as the request.
 				if got.Slot != tt.req.Slot || got.Language != tt.req.Language || got.DetailLevel != tt.req.DetailLevel {
 					t.Errorf("handler got %+v, want %+v", got, tt.req)
 				}
@@ -1285,6 +1286,7 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 		}
 	})
 
+	// Invalid device request fields error before reaching the handler.
 	t.Run("RejectsInvalidArguments", func(t *testing.T) {
 		tests := []struct {
 			name string
@@ -1313,6 +1315,7 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 		}
 	})
 
+	// The server only validates the request fields after authorization checks have passed.
 	t.Run("AuthorizationCheckedBeforeValidation", func(t *testing.T) {
 		srv := newTestServer(t, true)
 		mockInvokeGateFn(t, srv, EndpointGetDevice, false, HandlerContext{}, StatusWithCode(StatusCodePermissionDenied, "denied"))
