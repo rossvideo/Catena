@@ -390,7 +390,7 @@ func (t *Transport) writeDeviceResult(w http.ResponseWriter, device st2138.Devic
 func (t *Transport) writeAssetResult(w http.ResponseWriter, asset st2138.Asset, httpStatus int) {
 	protoAsset := asset.Proto
 	if protoAsset == nil {
-		w.WriteHeader(http.StatusInternalServerError)
+		t.writeError(w, errors.New("asset payload is nil"))
 		return
 	}
 
