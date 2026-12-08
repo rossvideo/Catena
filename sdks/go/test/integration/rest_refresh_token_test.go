@@ -58,7 +58,7 @@ import (
 // still receives broadcasts.
 func TestREST_HandleRefreshToken(t *testing.T) {
 
-	// Dev mode keeps the "JWS token expired" text in the SSE error event, which
+	// Dev mode keeps the "Token expired" text in the SSE error event, which
 	// production mode would replace with a generic message.
 	server := newServer(t, catena.ServerOptions{
 		AuthzEnabled: true,
@@ -194,7 +194,7 @@ func TestREST_HandleRefreshToken(t *testing.T) {
 	if !strings.Contains(bodyB, "event: error\n") {
 		t.Errorf("expected stream B to end with an SSE error event, got %q", bodyB)
 	}
-	if !strings.Contains(bodyB, "JWS token expired") {
+	if !strings.Contains(bodyB, "Token expired") {
 		t.Errorf("expected stream B token-expired message, got %q", bodyB)
 	}
 

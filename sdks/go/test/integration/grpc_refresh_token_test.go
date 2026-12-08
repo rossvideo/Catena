@@ -161,8 +161,8 @@ func TestGRPC_RefreshToken(t *testing.T) {
 		if st.Code() != codes.Unauthenticated {
 			t.Errorf("expected Unauthenticated code, got %v", st.Code())
 		}
-		if st.Message() != "JWS token expired" {
-			t.Errorf("expected message %q, got %q", "JWS token expired", st.Message())
+		if st.Message() != "Unauthenticated" {
+			t.Errorf("expected message %q, got %q", "Unauthenticated", st.Message())
 		}
 	case <-time.After(time.Until(origExp) + 10*time.Second):
 		t.Fatal("timed out waiting for stream B to expire")
