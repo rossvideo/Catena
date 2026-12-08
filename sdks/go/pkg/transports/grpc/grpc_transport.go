@@ -366,7 +366,7 @@ func (s *catenaService) DeviceRequest(req *protos.DeviceRequestPayload, stream g
 	res := s.transport.runtime.InvokeGetDeviceHandler(transportContext, catena.GetDeviceRequest{
 		Slot:           slot,
 		Language:       req.Language,
-		DetailLevel:    req.DetailLevel,
+		DetailLevel:    st2138.DetailLevel(req.DetailLevel),
 		SubscribedOids: subscribedOids,
 	}, adapter)
 	if res.IsError() {
