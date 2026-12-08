@@ -1654,6 +1654,24 @@ func TestServer_InvokeGetComponentHandler(t *testing.T) {
 		}
 	})
 
+	// A nil internal proto is an error.
+	t.Run("InternalWhenComponentProtoIsNil", func(t *testing.T) {
+		srv := newTestServer(t, true)
+		mockInvokeGateFn(t, srv, EndpointGetComponent, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
+
+		srv.getComponentHandlers[22] = func(HandlerContext, GetComponentRequest) (st2138.Component, StatusResult) {
+			return Reply(st2138.ParamComponent{Param: st2138.Param{Proto: nil}})
+		}
+
+		actual, status := srv.InvokeGetComponentHandler(validTestTransportContext(nil), GetComponentRequest{Slot: 22, Fqoid: "test/param", Kind: st2138.ComponentKindParam})
+		if status.Code != StatusCodeInternal {
+			t.Errorf("expected Internal, got %v", status.Code)
+		}
+		if actual.Proto != nil {
+			t.Errorf("expected empty response, got %v", actual)
+		}
+	})
+
 	// The returned component must match the requested kind.
 	t.Run("InternalWhenKindMismatches", func(t *testing.T) {
 		srv := newTestServer(t, true)
@@ -2975,7 +2993,11 @@ func TestServer_AuthzDisabledAllowsRequestsWithoutToken(t *testing.T) {
 			invoke: func(srv *server, handlerCalled *bool) StatusResult {
 				srv.RegisterGetDeviceHandler(0, func(ctx HandlerContext, req GetDeviceRequest, stream DeviceStream) StatusResult {
 					*handlerCalled = true
-					if err := stream.SendDevice(st2138.Device{}); err != nil {
+					d, err := st2138.NewDevice(0).Build()
+					if err != nil {
+						return StatusError(err)
+					}
+					if err := stream.SendDevice(d); err != nil {
 						return StatusError(err)
 					}
 					return StatusWithCode(StatusCodeOk, "")
@@ -3012,7 +3034,11 @@ func TestServer_AuthzDisabledAllowsRequestsWithoutToken(t *testing.T) {
 			invoke: func(srv *server, handlerCalled *bool) StatusResult {
 				srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 					*handlerCalled = true
-					return Reply(st2138.ParamComponent{})
+					proto, err := st2138.NewParamInt32(1).Build()
+					if err != nil {
+						return ReplyError[st2138.ParamComponent](StatusCodeInternal, err.Error())
+					}
+					return Reply(st2138.ParamComponent{Param: st2138.Param{Proto: proto.Proto}})
 				})
 				_, status := srv.InvokeGetComponentHandler(TransportContext{}, GetComponentRequest{Slot: 0, Fqoid: "test/param", Kind: st2138.ComponentKindParam})
 				return status

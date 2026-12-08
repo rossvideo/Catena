@@ -1121,7 +1121,11 @@ func (s *server) InvokeGetComponentHandler(transportContext TransportContext, re
 	if component.Kind() != req.Kind {
 		return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned a "+component.Kind().String()+" component for a "+req.Kind.String()+" request")
 	}
-	return st2138.ComponentResponseOf(component), res
+	cr := st2138.ComponentResponseOf(component)
+	if cr.Proto == nil {
+		return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned invalid component")
+	}
+	return cr, res
 }
 
 // InvokeSetValueHandler applies one or more parameter values for a slot. The

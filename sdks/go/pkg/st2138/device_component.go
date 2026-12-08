@@ -161,13 +161,22 @@ var (
 )
 
 // DeviceComponentOf wraps a component as a DeviceComponent chunk.
+// Returns an empty DeviceComponent if c or its internal proto is nil.
 func DeviceComponentOf(c Component) DeviceComponent {
-	return DeviceComponent{Proto: c.deviceComponent()}
+	if c == nil {
+		return DeviceComponent{}
+	}
+	dc := c.deviceComponent()
+	return DeviceComponent{Proto: dc}
 }
 
 // DeviceComponentOfDevice wraps a whole device model (or the top-level
 // skeleton of one) as a DeviceComponent chunk.
+// Returns an empty DeviceComponent if d.Proto is nil.
 func DeviceComponentOfDevice(d Device) DeviceComponent {
+	if d.Proto == nil {
+		return DeviceComponent{}
+	}
 	return DeviceComponent{
 		Proto: &protos.DeviceComponent{
 			Kind: &protos.DeviceComponent_Device{Device: d.Proto},
@@ -176,18 +185,29 @@ func DeviceComponentOfDevice(d Device) DeviceComponent {
 }
 
 // ComponentResponseOf wraps a component as a GetComponent response.
+// Returns an empty ComponentResponse if c or its internal proto is nil.
 func ComponentResponseOf(c Component) ComponentResponse {
-	return ComponentResponse{Proto: c.componentResponse()}
+	if c == nil {
+		return ComponentResponse{}
+	}
+	cr := c.componentResponse()
+	return ComponentResponse{Proto: cr}
 }
 
 // Kind returns ComponentKindParam.
 func (ParamComponent) Kind() ComponentKind { return ComponentKindParam }
 
 func (c ParamComponent) deviceComponent() *protos.DeviceComponent {
+	if c.Param.Proto == nil {
+		return nil
+	}
 	return &protos.DeviceComponent{Kind: &protos.DeviceComponent_Param{Param: c.payload()}}
 }
 
 func (c ParamComponent) componentResponse() *protos.ComponentResponse {
+	if c.Param.Proto == nil {
+		return nil
+	}
 	return &protos.ComponentResponse{Kind: &protos.ComponentResponse_Param{Param: c.payload()}}
 }
 
@@ -199,10 +219,16 @@ func (c ParamComponent) payload() *protos.DeviceComponent_ComponentParam {
 func (ConstraintComponent) Kind() ComponentKind { return ComponentKindConstraint }
 
 func (c ConstraintComponent) deviceComponent() *protos.DeviceComponent {
+	if c.Constraint.Proto == nil {
+		return nil
+	}
 	return &protos.DeviceComponent{Kind: &protos.DeviceComponent_SharedConstraint{SharedConstraint: c.payload()}}
 }
 
 func (c ConstraintComponent) componentResponse() *protos.ComponentResponse {
+	if c.Constraint.Proto == nil {
+		return nil
+	}
 	return &protos.ComponentResponse{Kind: &protos.ComponentResponse_SharedConstraint{SharedConstraint: c.payload()}}
 }
 
@@ -214,10 +240,16 @@ func (c ConstraintComponent) payload() *protos.DeviceComponent_ComponentConstrai
 func (MenuComponent) Kind() ComponentKind { return ComponentKindMenu }
 
 func (c MenuComponent) deviceComponent() *protos.DeviceComponent {
+	if c.Menu.Proto == nil {
+		return nil
+	}
 	return &protos.DeviceComponent{Kind: &protos.DeviceComponent_Menu{Menu: c.payload()}}
 }
 
 func (c MenuComponent) componentResponse() *protos.ComponentResponse {
+	if c.Menu.Proto == nil {
+		return nil
+	}
 	return &protos.ComponentResponse{Kind: &protos.ComponentResponse_Menu{Menu: c.payload()}}
 }
 
@@ -229,10 +261,16 @@ func (c MenuComponent) payload() *protos.DeviceComponent_ComponentMenu {
 func (CommandComponent) Kind() ComponentKind { return ComponentKindCommand }
 
 func (c CommandComponent) deviceComponent() *protos.DeviceComponent {
+	if c.Command.Proto == nil {
+		return nil
+	}
 	return &protos.DeviceComponent{Kind: &protos.DeviceComponent_Command{Command: c.payload()}}
 }
 
 func (c CommandComponent) componentResponse() *protos.ComponentResponse {
+	if c.Command.Proto == nil {
+		return nil
+	}
 	return &protos.ComponentResponse{Kind: &protos.ComponentResponse_Command{Command: c.payload()}}
 }
 
@@ -244,10 +282,16 @@ func (c CommandComponent) payload() *protos.DeviceComponent_ComponentCommand {
 func (LanguagePackComponent) Kind() ComponentKind { return ComponentKindLanguagePack }
 
 func (c LanguagePackComponent) deviceComponent() *protos.DeviceComponent {
+	if c.Pack == nil {
+		return nil
+	}
 	return &protos.DeviceComponent{Kind: &protos.DeviceComponent_LanguagePack{LanguagePack: c.payload()}}
 }
 
 func (c LanguagePackComponent) componentResponse() *protos.ComponentResponse {
+	if c.Pack == nil {
+		return nil
+	}
 	return &protos.ComponentResponse{Kind: &protos.ComponentResponse_LanguagePack{LanguagePack: c.payload()}}
 }
 

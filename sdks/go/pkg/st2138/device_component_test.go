@@ -60,11 +60,8 @@ func TestDeviceComponentOfDevice(t *testing.T) {
 
 func TestDeviceComponentOfDevice_NilProto(t *testing.T) {
 	chunk := DeviceComponentOfDevice(Device{})
-	if _, ok := chunk.Proto.GetKind().(*protos.DeviceComponent_Device); !ok {
-		t.Errorf("expected a Device-kind chunk, got %v", chunk.Proto.GetKind())
-	}
-	if chunk.Proto.GetDevice() != nil {
-		t.Errorf("expected nil device, got %v", chunk.Proto.GetDevice())
+	if chunk.Proto != nil {
+		t.Errorf("expected nil proto, got %v", chunk.Proto)
 	}
 }
 
@@ -201,6 +198,13 @@ func TestDeviceComponentOf(t *testing.T) {
 	}
 }
 
+func TestDeviceComponentOf_NilComponent(t *testing.T) {
+	chunk := DeviceComponentOf(nil)
+	if chunk.Proto != nil {
+		t.Errorf("expected nil proto, got %v", chunk.Proto)
+	}
+}
+
 func TestComponentResponseOf(t *testing.T) {
 	for _, tc := range componentCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
@@ -218,6 +222,13 @@ func TestComponentResponseOf(t *testing.T) {
 	}
 }
 
+func TestComponentResponseOf_NilComponent(t *testing.T) {
+	chunk := ComponentResponseOf(nil)
+	if chunk.Proto != nil {
+		t.Errorf("expected nil proto, got %v", chunk.Proto)
+	}
+}
+
 func TestComponent_NilProtoPayload(t *testing.T) {
 	for _, c := range []Component{
 		ParamComponent{Oid: "a"},
@@ -226,11 +237,11 @@ func TestComponent_NilProtoPayload(t *testing.T) {
 		CommandComponent{Oid: "a"},
 		LanguagePackComponent{Language: "en"},
 	} {
-		if DeviceComponentOf(c).Proto.GetKind() == nil {
-			t.Errorf("DeviceComponentOf(%T) with nil payload has no oneof set", c)
+		if DeviceComponentOf(c).Proto != nil {
+			t.Errorf("DeviceComponentOf(%T) with nil payload is not empty", c)
 		}
-		if ComponentResponseOf(c).Proto.GetKind() == nil {
-			t.Errorf("ComponentResponseOf(%T) with nil payload has no oneof set", c)
+		if ComponentResponseOf(c).Proto != nil {
+			t.Errorf("ComponentResponseOf(%T) with nil payload is not empty", c)
 		}
 	}
 }

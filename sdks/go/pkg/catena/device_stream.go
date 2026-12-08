@@ -49,6 +49,7 @@ var (
 	ErrDeviceNotSent     = errors.New("device stream: SendDevice must be called before Send")
 	ErrDeviceAlreadySent = errors.New("device stream: SendDevice called more than once")
 	ErrNilComponent      = errors.New("device stream: nil component")
+	ErrNilDeviceProto    = errors.New("device stream: nil device proto")
 )
 
 // DeviceStream is the handler-facing sink for a GetDevice response. The device
@@ -77,6 +78,9 @@ func (s *deviceStream) SendDevice(d st2138.Device) error {
 	if s.deviceSent {
 		return ErrDeviceAlreadySent
 	}
+	if d.Proto == nil {
+		return ErrNilDeviceProto
+	}
 	if err := s.inner.Send(st2138.DeviceComponentOfDevice(d)); err != nil {
 		return err
 	}
@@ -89,8 +93,9 @@ func (s *deviceStream) Send(c st2138.Component) error {
 	if !s.deviceSent {
 		return ErrDeviceNotSent
 	}
-	if c == nil {
+	dc := st2138.DeviceComponentOf(c)
+	if dc.Proto == nil {
 		return ErrNilComponent
 	}
-	return s.inner.Send(st2138.DeviceComponentOf(c))
+	return s.inner.Send(dc)
 }
