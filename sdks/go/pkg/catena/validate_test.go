@@ -246,6 +246,18 @@ func TestValidateFqoid(t *testing.T) {
 	})
 }
 
+// TODO: Subscribed OIDs currently do not have a regex, so we just return Ok for now.
+// This test should be updated when the function is implemented, including a proper OID following
+// the regex and an invalid OID case.
+func TestValidateSubscribedOids(t *testing.T) {
+	t.Run("valid", func(t *testing.T) {
+		result := ValidateSubscribedOids([]string{"gain", "inputs/0/gain"})
+		if result.Code != StatusCodeOk {
+			t.Errorf("ValidateSubscribedOids(%v) = %v, want Ok", []string{"gain", "inputs/0/gain"}, result.Code)
+		}
+	})
+}
+
 func TestValidateLanguageCode(t *testing.T) {
 	t.Run("valid", func(t *testing.T) {
 		tests := []struct {

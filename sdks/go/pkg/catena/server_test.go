@@ -1297,6 +1297,7 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 			{"LanguageWord", GetDeviceRequest{Slot: 11, Language: "english"}},
 			{"LanguageUppercase", GetDeviceRequest{Slot: 11, Language: "EN"}},
 			{"LanguageBadRegion", GetDeviceRequest{Slot: 11, Language: "en-us"}},
+			// TODO: Add test for invalid subscribed OIDs when the spec is updated.
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
