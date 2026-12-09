@@ -39,7 +39,9 @@ package catena
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -52,8 +54,15 @@ import (
 // actually receive.
 type TransportContext struct {
 	AccessToken string
-	Metadata    map[string][]string
-	Ctx         context.Context
+	// Metadata holds the request metadata (e.g. headers). Transports may pass
+	// keys in any case: the server lowercases them when it builds the
+	// HandlerContext. Keys that differ only in case are merged, with values
+	// appended in sorted order of the original keys, so the result is
+	// deterministic. A Go map has no order, so transports that care about the
+	// order of values across differently-cased keys must merge those keys
+	// themselves before building the TransportContext.
+	Metadata map[string][]string
+	Ctx      context.Context
 }
 
 // HandlerContext gives a handler everything it needs to know about the request
@@ -61,7 +70,10 @@ type TransportContext struct {
 //   - check the caller's authorization with the scope helpers
 //     (HasReadScope/HasWriteScope/HasAnyReadScope/HasAnyWriteScope). When
 //     authorization is disabled these all return true.
-//   - read the request Metadata (for example, transport headers).
+//   - read the request Metadata (e.g. headers). Its keys are
+//     always lowercase, whatever the transport, so a plain
+//     ctx.Metadata["request-start"] works; MetadataValue and MetadataValues
+//     accept a key in any case.
 //   - read the client's request-start time with RequestStart() and the time the
 //     server received the request with RequestReceived(), then compare them to
 //     measure transit time (for example, to reject requests that took too long
@@ -71,9 +83,12 @@ type TransportContext struct {
 //
 // Treat it as read-only; the server fills it in before your handler runs.
 type HandlerContext struct {
-	Token        *jwt.Token
-	readScopes   map[string]struct{}
-	writeScopes  map[string]struct{}
+	Token       *jwt.Token
+	readScopes  map[string]struct{}
+	writeScopes map[string]struct{}
+	// Metadata holds the request metadata (e.g. headers). Keys are always lowercase
+	// for every transport (REST, gRPC, or a custom one); the server normalizes them
+	// when it builds the context. It is nil when the transport supplied no metadata.
 	Metadata     map[string][]string
 	authzEnabled bool
 	ctx          context.Context
@@ -162,6 +177,46 @@ func (ctx HandlerContext) HasAnyWriteScope() bool {
 func (ctx HandlerContext) HasAnyReadScope() bool {
 	return slices.ContainsFunc(catenaScopes, ctx.HasReadScope)
 }
+
+// MetadataValues returns all values of the named metadata key, in the order
+// they were received, or nil when the key is absent. The key is matched
+// case-insensitively, so MetadataValues("Request-Start") finds the same values
+// on every transport. Custom transports with differently-cased keys must merge
+// them themselves before building the HandlerContext, if they want to guarantee
+// arrival order.
+func (ctx HandlerContext) MetadataValues(key string) []string {
+	return ctx.Metadata[strings.ToLower(key)]
+}
+
+// MetadataValue returns the first value of the named metadata key. The key is
+// matched case-insensitively. ok is false when the key is absent or has no
+// values.
+func (ctx HandlerContext) MetadataValue(key string) (value string, ok bool) {
+	values := ctx.MetadataValues(key)
+	if len(values) == 0 {
+		return "", false
+	}
+	return values[0], true
+}
+
+// normalizeMetadata returns a copy of md with every key lowercased and every
+// value slice copied, so the result shares nothing with the transport's map.
+// nil stays nil. Keys that differ only in case are merged; the original keys
+// are visited in sorted order so the merged value order is deterministic.
+func normalizeMetadata(md map[string][]string) map[string][]string {
+	if md == nil {
+		return nil
+	}
+	normalized := make(map[string][]string, len(md))
+	for _, key := range slices.Sorted(maps.Keys(md)) {
+		lower := strings.ToLower(key)
+		normalized[lower] = append(normalized[lower], md[key]...)
+	}
+	return normalized
+}
+
+// requestStartKey is the metadata key carrying the time the client sent the request
+const requestStartKey = "request-start"
 
 // RequestStart returns the time the client sent the request, parsed from the
 // Request-Start metadata (milliseconds since the Unix epoch). present is false
