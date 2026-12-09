@@ -132,6 +132,13 @@ func ValidateFqoid(fqoid string) StatusResult {
 	return StatusWithCode(StatusCodeOk, "")
 }
 
+// ValidateSubscribedOids reports whether subscribedOids is a list of valid fqoids.
+// TODO: Subscribed OIDs currently do not have a regex, so we just return Ok for now.
+// Implement this when the spec is updated.
+func ValidateSubscribedOids(subscribedOids []string) StatusResult {
+	return StatusWithCode(StatusCodeOk, "")
+}
+
 // ValidateLanguageCode reports whether languageCode matches languageCodePattern.
 // An empty string is reported separately: proto3 delivers an omitted language
 // code as "", and the spec requires the field.
