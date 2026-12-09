@@ -654,25 +654,21 @@ func (s *server) resolveHandlerContext(transportContext TransportContext) (Handl
 		}
 	}
 
-	handlerContext.requestStart, handlerContext.requestStartPresent = s.parseRequestStart(handlerContext.Metadata)
+	if requestStart, ok := handlerContext.MetadataValue(requestStartKey); ok {
+		handlerContext.requestStart, handlerContext.requestStartPresent = s.parseRequestStart(requestStart)
+	}
 	return handlerContext, StatusOk()
 }
 
 // requestStartKey is the metadata key carrying the time the client sent the request
 const requestStartKey = "request-start"
 
-// parseRequestStart looks up and parses the Request-Start metadata. metadata
-// must already be normalized (lowercase keys). A missing value and an invalid
-// one are both reported as absent; an invalid value is logged at debug level
-// and never rejects the request.
-func (s *server) parseRequestStart(metadata map[string][]string) (time.Time, bool) {
-	values := metadata[requestStartKey]
-	if len(values) == 0 {
-		return time.Time{}, false
-	}
-	start, res := ValidateRequestStart(values[0])
+// parseRequestStart parses the Request-Start metadata. An invalid value is
+// reported as absent and logged at debug level. Invalid never rejects the request.
+func (s *server) parseRequestStart(value string) (time.Time, bool) {
+	start, res := ValidateRequestStart(value)
 	if res.IsError() {
-		s.serverLogger.Debug("Ignoring invalid Request-Start metadata", "value", values[0], "error", res.Error)
+		s.serverLogger.Debug("Ignoring invalid Request-Start metadata", "value", value, "error", res.Error)
 		return time.Time{}, false
 	}
 	return start, true
