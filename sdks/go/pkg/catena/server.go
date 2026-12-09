@@ -654,24 +654,16 @@ func (s *server) resolveHandlerContext(transportContext TransportContext) (Handl
 		}
 	}
 
-	if requestStart, ok := handlerContext.MetadataValue(requestStartKey); ok {
-		handlerContext.requestStart, handlerContext.requestStartPresent = s.parseRequestStart(requestStart)
+	// An invalid Request-Start is treated as absent and never rejects the request.
+	if value, ok := handlerContext.MetadataValue(requestStartKey); ok {
+		start, res := ValidateRequestStart(value)
+		if res.IsError() {
+			s.serverLogger.Debug("Ignoring invalid Request-Start metadata", "value", value, "error", res.Error)
+		} else {
+			handlerContext.requestStart, handlerContext.requestStartPresent = start, true
+		}
 	}
 	return handlerContext, StatusOk()
-}
-
-// requestStartKey is the metadata key carrying the time the client sent the request
-const requestStartKey = "request-start"
-
-// parseRequestStart parses the Request-Start metadata. An invalid value is
-// reported as absent and logged at debug level. Invalid never rejects the request.
-func (s *server) parseRequestStart(value string) (time.Time, bool) {
-	start, res := ValidateRequestStart(value)
-	if res.IsError() {
-		s.serverLogger.Debug("Ignoring invalid Request-Start metadata", "value", value, "error", res.Error)
-		return time.Time{}, false
-	}
-	return start, true
 }
 
 func (s *server) isAccessAllowed(endpointType EndpointType, handlerContext HandlerContext) bool {

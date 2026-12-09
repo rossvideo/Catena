@@ -213,6 +213,9 @@ func normalizeMetadata(md map[string][]string) map[string][]string {
 	return normalized
 }
 
+// requestStartKey is the metadata key carrying the time the client sent the request
+const requestStartKey = "request-start"
+
 // RequestStart returns the time the client sent the request, parsed from the
 // Request-Start metadata (milliseconds since the Unix epoch). present is false
 // when the metadata was missing or invalid, in which case start is the zero time;
