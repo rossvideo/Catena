@@ -97,6 +97,8 @@ Core routes:
 - `GET /st2138-api/v1/{slot}/param-info/{oid...}` - unary param info
 - `GET /st2138-api/v1/{slot}/param-info/{oid...}/stream` - SSE param info stream (add `?recursive` to walk the subtree)
 - `GET /st2138-api/v1/connect` - SSE push updates
+- `GET /st2138-api/v1/access` - RefreshToken (extends this session's live streams with a new token)
+- `POST /st2138-api/v1/access` - RevokeAccess (not implemented, returns 501)
 - `GET /st2138-api/v1/devices` - populated slots
 - `GET /st2138-api/v1/health` - health check
 
@@ -191,6 +193,20 @@ Connection lifecycle details:
 - The handler ends the stream when `connection.Done` is closed, and deregisters via `DeregisterConnection(connID)` when it exits. `Done` closes for server shutdown and for token expiry.
 - On token expiry the HTTP status is already `200`, so the handler writes one last SSE error event and ends the stream: `event: error` with `"code": 401`. In dev mode the message is `"Token expired"`; otherwise it is `"Unauthorized"`. Server shutdown ends the stream without that event.
 - A token whose effective expiry (`exp` plus the validator leeway) has already passed is rejected at registration with HTTP 401, and no event stream is started. A token still inside the leeway window is accepted and stays open until that effective expiry. With authorization disabled, the stream has no token expiry.
+- A client keeps a stream open past its token's expiry by calling `GET /st2138-api/v1/access` with a new token before the old one expires (see below). The stream is never reopened.
+- With authorization enabled, `connect` records the connection's identity from the registering token (the `sid` claim, or else `sub` plus `azp`/`client_id`). A token that carries neither is rejected with HTTP 401.
+
+## Refreshing a Token
+
+An access token may live for minutes but an SSE stream does not. `GET /st2138-api/v1/access` (the `RefreshToken` operation in `Access.yaml`) extends the caller's live streams without reconnecting.
+
+- The new token goes in the `Authorization` header, like on every other request. It is validated the same way. A missing or invalid token returns 401. A token with no read scope returns 403. Nothing about the previous token is sent.
+- `reason` is an optional query parameter and an SDK extension: `Access.yaml` defines no request parameters for this operation. The server logs it, together with how many connections matched, but never logs the token or its claims.
+- The server finds the connections to extend from the new token alone: the `sid` claim if present, otherwise `sub` plus the client id (`azp`, or `client_id` where `azp` is absent).
+- Every live connection with that identity has its expiry moved to the new token's expiry (`exp` plus the validator leeway), even if that is earlier than before, and its scopes are replaced by the new token's, whether they narrow or widen. Connections of any other identity are untouched. Closing and already-expired connections are never extended.
+- `connected: false` means this identity has no live connection. The client treats its streams as dead and reconnects. It is a successful response, not an error.
+- `connected: true` and `exp: 0` means the connection has no expiry. Stop refreshing. That is what authorization-disabled servers always return, and they do it without validating a token. Returning `connected: false` there would make a compliant client reconnect forever.
+- The `exp` in the response is the new token's raw `exp` claim. The time the server actually stores is that claim plus the validator leeway.
 
 Why owner is required for registration:
 

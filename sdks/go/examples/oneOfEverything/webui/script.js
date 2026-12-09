@@ -675,6 +675,7 @@ function buildDemoToken() {
 
     const claims = {
         sub: 'demo-user',
+        azp: KEYCLOAK_CLIENT_ID,
         scope: selectedScope(),
         iat: now - 30,
         exp: now + 3600,
