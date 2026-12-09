@@ -850,9 +850,18 @@ func testCatenaClaims(t *testing.T, mode jwtTestMode) {
 			claims[claim] = float64(1 << 64)
 			testInvalidClaims(t, mode, claims, claim)
 
-			claims = conformantClaims("st2138:op")
 			claims[claim] = float64(-1 << 64)
 			testInvalidClaims(t, mode, claims, claim)
+
+			claims[claim] = math.Nextafter(float64(1<<63), 0)
+			testInvalidClaims(t, mode, claims, claim)
+
+			if claim == "exp" {
+				// The jwt library will return future value errors for nbf and iat, but not exp,
+				// so don't have to worry about overflows at this value.
+				claims[claim] = float64(maxTimeClaim + 1)
+				testInvalidClaims(t, mode, claims, claim)
+			}
 		})
 	}
 }

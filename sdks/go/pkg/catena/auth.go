@@ -413,6 +413,8 @@ func (v *jwtValidator) audienceOption() jwt.ParserOption {
 	return jwt.WithAllAudiences(v.options.Audience...)
 }
 
+const maxTimeClaim = 253402300799 // float64(time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC).Unix())
+
 // enforceRequiredClaims runs after the parser options in validateJwt have
 // compared iss, aud, exp, nbf, and iat, including Leeway. It checks that every
 // required claim is present, and that the claims the jwt library cannot validate
@@ -461,9 +463,9 @@ func enforceRequiredClaims(token *jwt.Token) error {
 		if !isFloat {
 			return fmt.Errorf("invalid claim %s: expected float64", claim)
 		}
-		// MaxInt64 rounds to 2^63 in a float comparison, so use >=.
-		if value < math.MinInt64 || value >= math.MaxInt64 {
-			return fmt.Errorf("invalid claim %s: overflows int64", claim)
+
+		if value < math.MinInt64 || value > maxTimeClaim {
+			return fmt.Errorf("invalid claim %s: value out of range", claim)
 		}
 	}
 	return nil
