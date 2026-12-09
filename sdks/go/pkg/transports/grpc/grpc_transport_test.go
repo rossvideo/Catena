@@ -576,8 +576,8 @@ func TestTransport_DeviceRequest_PassesFields(t *testing.T) {
 		},
 		{
 			name:    "InvalidLanguage", // Transports do no validation, no error should occur
-			payload: &protos.DeviceRequestPayload{Slot: 0, Language: "xx-YY"},
-			want:    catena.GetDeviceRequest{Slot: 0, Language: "xx-YY"},
+			payload: &protos.DeviceRequestPayload{Slot: 0, Language: "english"},
+			want:    catena.GetDeviceRequest{Slot: 0, Language: "english"},
 		},
 		{
 			name:    "Defaults",
