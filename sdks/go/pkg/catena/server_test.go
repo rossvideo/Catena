@@ -1276,12 +1276,8 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 				if got.Slot != tt.req.Slot || got.Language != tt.req.Language || got.DetailLevel != tt.req.DetailLevel {
 					t.Errorf("handler got %+v, want %+v", got, tt.req)
 				}
-				if len(tt.req.SubscribedOids) > 0 {
-					for _, oid := range tt.req.SubscribedOids {
-						if !slices.Contains(got.SubscribedOids, oid) {
-							t.Errorf("handler got SubscribedOids %v, want %v", got.SubscribedOids, tt.req.SubscribedOids)
-						}
-					}
+				if !slices.Equal(got.SubscribedOids, tt.req.SubscribedOids) {
+					t.Errorf("handler got SubscribedOids %v, want %v", got.SubscribedOids, tt.req.SubscribedOids)
 				}
 			})
 		}
