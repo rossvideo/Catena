@@ -60,6 +60,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/rossvideo/catena/sdks/go/pkg/catena"
 	"github.com/rossvideo/catena/sdks/go/pkg/config"
 	"github.com/rossvideo/catena/sdks/go/pkg/protos"
@@ -141,7 +142,9 @@ func setupTestTransport(t *testing.T, slots []uint16, opts ...testTransportOptio
 	runtime.Slots = slots
 	transport.runtime = runtime
 
+	served := make(chan struct{})
 	go func() {
+		defer close(served)
 		if err := transport.grpcServer.Serve(lis); err != nil {
 			t.Logf("server stopped: %v", err)
 		}
@@ -157,6 +160,8 @@ func setupTestTransport(t *testing.T, slots []uint16, opts ...testTransportOptio
 		// GracefulStop() waits for active streams which causes deadlocks in tests
 		transport.grpcServer.Stop()
 		lis.Close()
+		// The Serve goroutine logs through t, which panics after the test ends.
+		<-served
 	}
 
 	return transport, runtime, lis, cleanup
@@ -1848,6 +1853,104 @@ func TestTransport_Connect_Shutdown(t *testing.T) {
 	}
 	if st.Code() != codes.Unavailable {
 		t.Errorf("expected Unavailable code, got %v", st.Code())
+	}
+}
+
+// TestTransport_Connect_TokenExpired verifies that a Connect stream is closed
+// with Unauthenticated when the bearer token expires mid-stream.
+//
+// Steps:
+//  1. Build a real server with authz enabled and JWT signature validation skipped.
+//  2. Serve it over bufconn and attach it to the transport.
+//  3. Sign a token with scope "mon" that expires in ~2s.
+//  4. Open a Connect stream using that token in the authorization metadata.
+//  5. Drain the stream and wait for the server to close it on expiry.
+//  6. Check the close status is Unauthenticated with message "Token expired".
+func TestTransport_Connect_TokenExpired(t *testing.T) {
+	ctx := context.Background()
+	lis := bufconn.Listen(bufSize)
+	opts := testOptions(1234)
+	opts.DisableHealth = true
+	transport := NewTransport(opts)
+
+	// A real server owns the connection, so the queue records the expiry close.
+	built, err := catena.NewServer(catena.ServerOptions{
+		AuthzEnabled: true,
+		IsDev:        true, // prod mode sanitizes error messages to the bare code name
+		JwtOptions: catena.JwtValidationOptions{
+			InsecureSkipSignatureValidation: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	runtime, ok := built.(catena.ServerRuntime)
+	if !ok {
+		t.Fatal("server does not implement ServerRuntime")
+	}
+	transport.runtime = runtime
+	t.Cleanup(func() { built.Shutdown(context.Background()) })
+
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		if err := transport.grpcServer.Serve(lis); err != nil {
+			t.Logf("server stopped: %v", err)
+		}
+	}()
+	t.Cleanup(func() {
+		transport.grpcServer.Stop()
+		lis.Close()
+		<-served
+	})
+	time.Sleep(10 * time.Millisecond)
+
+	exp := time.Now().Add(2 * time.Second)
+	token := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
+		"scope": st2138.ScopeMon,
+		"exp":   exp.Unix(),
+	})
+	signed, err := token.SignedString(jwt.UnsafeAllowNoneSignatureType)
+	if err != nil {
+		t.Fatalf("sign token: %v", err)
+	}
+
+	client, cleanupClient := setupGRPCClient(t, ctx, lis)
+	t.Cleanup(cleanupClient)
+
+	streamCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", signed))
+	stream, err := makeConnectRequest(t, client, streamCtx)
+	assertNoError(t, err)
+
+	// Drain updates until the stream errors. The first error is the server's close.
+	errCh := make(chan error, 1)
+	go func() {
+		for {
+			_, recvErr := stream.Recv()
+			if recvErr != nil {
+				errCh <- recvErr
+				return
+			}
+		}
+	}()
+
+	var recvErr error
+	select {
+	case recvErr = <-errCh:
+	case <-time.After(6 * time.Second):
+		t.Fatal("timed out waiting for the connection to expire")
+	}
+
+	st, ok := status.FromError(recvErr)
+	if !ok {
+		t.Fatalf("expected gRPC status error, got %v", recvErr)
+	}
+	if st.Code() != codes.Unauthenticated {
+		t.Errorf("expected Unauthenticated code, got %v", st.Code())
+	}
+	if st.Message() != "Token expired" {
+		t.Errorf("expected message %q, got %q", "Token expired", st.Message())
 	}
 }
 

@@ -51,9 +51,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/rossvideo/catena/sdks/go/pkg/catena"
 	"github.com/rossvideo/catena/sdks/go/pkg/config"
 	"github.com/rossvideo/catena/sdks/go/pkg/protos"
@@ -2625,6 +2627,105 @@ func TestTransport_Connect_ServerShutdown(t *testing.T) {
 	if runtime.RegisterCalls != runtime.DeregisterCalls {
 		t.Errorf("expected deregister calls to match register calls after server shutdown, got %d deregister calls and %d register calls", runtime.DeregisterCalls, runtime.RegisterCalls)
 	}
+}
+
+// TestTransport_Connect_TokenExpired verifies that an active SSE connect stream
+// is terminated when the client's JWT expires. It starts a server with authz
+// enabled, connects using a short-lived token, and checks that the stream
+// closes with an SSE error event indicating the token has expired.
+//
+// The connect is retried (up to 3 times) with a fresh token if the handler
+// rejects it before the stream opens, since on a slow machine the token can
+// expire before registration completes.
+func TestTransport_Connect_TokenExpired(t *testing.T) {
+	transport := NewTransport(config.RestOptions{Port: 8080})
+
+	built, err := catena.NewServer(catena.ServerOptions{
+		AuthzEnabled: true,
+		IsDev:        true,
+		JwtOptions: catena.JwtValidationOptions{
+			InsecureSkipSignatureValidation: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	runtime, ok := built.(catena.ServerRuntime)
+	if !ok {
+		t.Fatal("server does not implement ServerRuntime")
+	}
+	transport.runtime = runtime
+	t.Cleanup(func() { built.Shutdown(context.Background()) })
+
+	const maxAttempts = 3
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		exp := time.Now().Add(3 * time.Second)
+		token := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
+			"scope": st2138.ScopeMon,
+			"exp":   exp.Unix(),
+		})
+
+		signed, err := token.SignedString(jwt.UnsafeAllowNoneSignatureType)
+		if err != nil {
+			t.Fatalf("sign token: %v", err)
+		}
+
+		rec := &sseStartedWriter{ResponseRecorder: httptest.NewRecorder(), started: make(chan struct{})}
+		req := httptest.NewRequest(http.MethodGet, "/st2138-api/v1/connect", nil)
+		req.Header.Set("Authorization", signed)
+		done := make(chan struct{})
+		go func() {
+			transport.handleConnect(rec, req)
+			close(done)
+		}()
+
+		select {
+		case <-rec.started:
+		case <-done:
+			// Rejected before the stream opened, so the token expired before
+			// registration. Try again with a fresh token.
+			if attempt == maxAttempts {
+				t.Fatalf("handler rejected token before SSE stream opened: status=%d body=%q", rec.Code, rec.Body.String())
+			}
+			continue
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for the SSE stream to open")
+		}
+
+		// The stream is open. Wait for the connection to close on expiry.
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("SSE handler did not return after token expiry")
+		}
+
+		assertStatus(t, rec.ResponseRecorder, http.StatusOK)
+		body := rec.Body.String()
+		if !strings.Contains(body, "event: error\n") {
+			t.Fatalf("expected an SSE error event, got %q", body)
+		}
+		if !strings.Contains(body, `"code":401`) {
+			t.Errorf("expected unauthenticated status 401, got %q", body)
+		}
+		if !strings.Contains(body, "Token expired") {
+			t.Errorf("expected Token expired message, got %q", body)
+		}
+		return
+	}
+}
+
+// sseStartedWriter closes started on the first Flush. handleConnect only
+// flushes after it has accepted the token and written HTTP 200.
+type sseStartedWriter struct {
+	*httptest.ResponseRecorder
+	started chan struct{}
+	once    sync.Once
+}
+
+func (w *sseStartedWriter) Flush() {
+	w.ResponseRecorder.Flush()
+	w.once.Do(func() { close(w.started) })
 }
 
 func TestHandleConnect_UpdateEventWriteFailure(t *testing.T) {
