@@ -207,8 +207,10 @@ type JwtValidationOptions struct {
 	// Issuer is the expected iss value, and used to discover the JWKS endpoint when
 	// signature validation is enabled. Required when authorization is enabled.
 	Issuer string `env:"JWT_ISSUER" flag:"jwt-issuer"`
-	// Leeway is the clock skew allowed when validating "exp", "nbf", and "iat" claims. Optional.
-	Leeway time.Duration
+	// Leeway is the clock skew allowed when validating "exp", "nbf", and "iat" claims,
+	// and extends a token's effective expiry for streaming connection lifetimes.
+	// Zero (the default) grants no extra skew or lifetime. Negative values are ignored.
+	Leeway time.Duration `env:"JWT_LEEWAY" flag:"jwt-leeway"`
 	// InsecureSkipSignatureValidation disables JWT signature verification only.
 	// Claim presence, claim types, the issuer and audience comparison, and the exp,
 	// nbf, and iat checks stay on.

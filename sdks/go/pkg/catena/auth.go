@@ -74,7 +74,7 @@ type jwtValidator struct {
 }
 
 type jwtValidatorInterface interface {
-	validateJwt(tokenString string) (*jwt.Token, error)
+	validateJwt(tokenString string) (*jwt.Token, time.Time, error)
 }
 
 // newJwtValidator creates a JWT validator based on the provided options.
@@ -330,6 +330,34 @@ func classifyDiscoveryError(ctx context.Context, err error) error {
 	return backoff.Permanent(doErr)
 }
 
+// getTokenExpiry returns the time at which the token stops being accepted.
+//
+// The returned time is the token's "exp" claim plus any configured Leeway, so
+// callers should compare it directly to the current time: the token is expired
+// once now is at or after the returned time. A zero time is returned, with a nil
+// error, when the token has no "exp" claim. A non-nil error is returned (with a
+// zero time) when the token or its claims are missing, or "exp" is malformed.
+func (v *jwtValidator) getTokenExpiry(token *jwt.Token) (time.Time, error) {
+	if token == nil || token.Claims == nil {
+		return time.Time{}, fmt.Errorf("token or claims are required")
+	}
+
+	expiry, err := token.Claims.GetExpirationTime()
+	if err != nil {
+		return time.Time{}, fmt.Errorf("unable to get expiration time: %w", err)
+	}
+	if expiry == nil {
+		return time.Time{}, nil
+	}
+
+	expiryTime := expiry.Time
+	if v.options.Leeway > 0 {
+		expiryTime = expiryTime.Add(v.options.Leeway)
+	}
+
+	return expiryTime, nil
+}
+
 // requiredClaims lists every claim an access token must carry. iss, aud, exp,
 // nbf, and iat are also checked by the jwt parser options in validateJwt, so this
 // overlaps with the library on purpose: the required set can be read in one place.
@@ -363,11 +391,11 @@ var stringClaims = []string{
 
 // ValidateJWT verifies a JWT signature against the provided JWKS URL.
 // It fetches, caches, and auto-refreshes the JWKS as needed.
-func (v *jwtValidator) validateJwt(tokenString string) (*jwt.Token, error) {
+func (v *jwtValidator) validateJwt(tokenString string) (*jwt.Token, time.Time, error) {
 	// process the token string: trim whitespace and validate it's not empty
 	tokenString = strings.TrimSpace(tokenString)
 	if tokenString == "" {
-		return nil, fmt.Errorf("jwt is required")
+		return nil, time.Time{}, fmt.Errorf("jwt is required")
 	}
 
 	// Signature verification is the only check InsecureSkipSignatureValidation turns off.
@@ -387,20 +415,25 @@ func (v *jwtValidator) validateJwt(tokenString string) (*jwt.Token, error) {
 
 	// quick check to make sure this was initialized properly
 	if v.validateFn == nil {
-		return nil, fmt.Errorf("jwt validator is not properly initialized")
+		return nil, time.Time{}, fmt.Errorf("jwt validator is not properly initialized")
 	}
 
 	// do the validation using the approprate function
 	// have the if up in the ctor means we don't have to check the options every time
 	token, err := v.validateFn(tokenString, parseOptions)
 	if err != nil {
-		return nil, fmt.Errorf("validate jwt: %w", err)
+		return nil, time.Time{}, fmt.Errorf("validate jwt: %w", err)
 	}
 	if err := enforceRequiredClaims(token); err != nil {
-		return nil, fmt.Errorf("validate jwt: %w", err)
+		return nil, time.Time{}, fmt.Errorf("validate jwt: %w", err)
 	}
 
-	return token, nil
+	expiry, err := v.getTokenExpiry(token)
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("failed to get token expiry: %w", err)
+	}
+
+	return token, expiry, nil
 }
 
 // audienceOption sets the jwt parser option for the relevant audience check.

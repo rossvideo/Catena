@@ -611,7 +611,7 @@ func (s *server) Logger() *slog.Logger {
 }
 
 // parseToken validates the bearer access token and fills in handlerContext's
-// Token and read/write scopes. handlerContext is left unchanged on error.
+// Token, token expiry, and read/write scopes. handlerContext is left unchanged on error.
 func (s *server) parseToken(handlerContext *HandlerContext, accessToken string) StatusResult {
 	accessToken = strings.TrimSpace(accessToken)
 	if strings.HasPrefix(strings.ToLower(accessToken), "bearer ") {
@@ -624,13 +624,14 @@ func (s *server) parseToken(handlerContext *HandlerContext, accessToken string) 
 		return StatusWithCode(StatusCodeUnauthenticated, "jwt validator is not configured")
 	}
 
-	token, err := s.jwtValidator.validateJwt(accessToken)
+	token, expiry, err := s.jwtValidator.validateJwt(accessToken)
 	if err != nil {
 		s.serverLogger.Warn("Failed to validate access token", "error", err)
 		return StatusWithCode(StatusCodeUnauthenticated, "invalid access token")
 	}
 
 	handlerContext.Token = token
+	handlerContext.tokenExpiry = expiry
 	handlerContext.readScopes, handlerContext.writeScopes = extractTokenScopes(token)
 	return StatusOk()
 }

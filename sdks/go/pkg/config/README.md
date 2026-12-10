@@ -343,6 +343,7 @@ When authorization is enabled, `NewServer` validates the `JwtValidationOptions` 
 - `PREFIX_JWT_ISSUER` <-> `--jwt-issuer`
 - `PREFIX_JWT_AUDIENCE` <-> `--jwt-audience` (comma-separated)
 - `PREFIX_JWT_AUDIENCE_MATCH` <-> `--jwt-audience-match` (`any` or `all`; default `all`)
+- `PREFIX_JWT_LEEWAY` <-> `--jwt-leeway`
 - `PREFIX_JWT_INSECURE_SKIP_SIGNATURE_VALIDATION` <-> `--jwt-insecure-skip-signature-validation`
 - `PREFIX_JWT_STARTUP_RETRY_MAX_ELAPSED` <--> `jwt-startup-retry-max-elapsed`
 

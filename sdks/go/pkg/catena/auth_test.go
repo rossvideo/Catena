@@ -540,7 +540,7 @@ func requireJWTError(t *testing.T, err error, fragment string) {
 func testValidClaims(t *testing.T, mode jwtTestMode, claims jwt.MapClaims) {
 	t.Helper()
 	token := mode.sign(t, claims)
-	if _, err := mode.validator(t, nil).validateJwt(token); err != nil {
+	if _, _, err := mode.validator(t, nil).validateJwt(token); err != nil {
 		t.Fatalf("validateJwt() error = %v", err)
 	}
 }
@@ -548,7 +548,7 @@ func testValidClaims(t *testing.T, mode jwtTestMode, claims jwt.MapClaims) {
 func testInvalidClaims(t *testing.T, mode jwtTestMode, claims jwt.MapClaims, fragment string) {
 	t.Helper()
 	token := mode.sign(t, claims)
-	_, err := mode.validator(t, nil).validateJwt(token)
+	_, _, err := mode.validator(t, nil).validateJwt(token)
 	requireJWTError(t, err, fragment)
 }
 
@@ -754,7 +754,7 @@ func testCatenaClaims(t *testing.T, mode jwtTestMode) {
 		t.Helper()
 		claims := conformantClaims("st2138:op")
 		claims["aud"] = tokenAud
-		_, err := mode.validator(t, func(opts *JwtValidationOptions) {
+		_, _, err := mode.validator(t, func(opts *JwtValidationOptions) {
 			opts.Audience = expected
 			opts.AudienceMatch = match
 		}).validateJwt(mode.sign(t, claims))
@@ -831,7 +831,7 @@ func testCatenaClaims(t *testing.T, mode jwtTestMode) {
 			claims["nbf"] = float64(tc.nbf.Unix())
 			claims["iat"] = float64(tc.iat.Unix())
 			token := mode.sign(t, claims)
-			_, err := mode.validator(t, func(opts *JwtValidationOptions) {
+			_, _, err := mode.validator(t, func(opts *JwtValidationOptions) {
 				opts.Leeway = tc.leeway
 			}).validateJwt(token)
 			if tc.wantErr == "" {
@@ -875,10 +875,12 @@ func TestRequiredClaims(t *testing.T) {
 }
 
 func TestJwtValidator_validateJwt(t *testing.T) {
+	expiry := time.Date(2026, time.November, 16, 12, 0, 0, 0, time.UTC)
 	pretendString := "ThisIsNotARealTokenButWeCanPretend"
 	t.Run("success", func(t *testing.T) {
 		claims := conformantClaims("st2138:op")
 		claims["foo"] = "bar"
+		claims["exp"] = float64(expiry.Unix())
 		validator := &jwtValidator{
 			validateFn: func(tokenString string, parseOptions []jwt.ParserOption) (*jwt.Token, error) {
 				if tokenString != pretendString {
@@ -887,7 +889,10 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 				return &jwt.Token{Claims: claims}, nil
 			},
 		}
-		token, err := validator.validateJwt(pretendString)
+		token, tokenExpiry, err := validator.validateJwt(pretendString)
+		if !tokenExpiry.Equal(expiry) {
+			t.Fatalf("validateJwt() got expiry = %v, want %v", tokenExpiry, expiry)
+		}
 		if err != nil {
 			t.Fatalf("validateJwt() error = %v", err)
 		}
@@ -906,7 +911,7 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 				return nil, errors.New("validation failed")
 			},
 		}
-		_, err := validator.validateJwt(pretendString)
+		_, _, err := validator.validateJwt(pretendString)
 		if err == nil || !strings.Contains(err.Error(), "validation failed") {
 			t.Fatalf("validateJwt() error = %v, want validation failed", err)
 		}
@@ -914,7 +919,7 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 
 	t.Run("empty token", func(t *testing.T) {
 		validator := &jwtValidator{}
-		_, err := validator.validateJwt("")
+		_, _, err := validator.validateJwt("")
 		if err == nil || !strings.Contains(err.Error(), "jwt is required") {
 			t.Fatalf("validateJwt() error = %v, want jwt is required", err)
 		}
@@ -922,7 +927,7 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 
 	t.Run("uninitialized validator", func(t *testing.T) {
 		validator := &jwtValidator{}
-		_, err := validator.validateJwt(pretendString)
+		_, _, err := validator.validateJwt(pretendString)
 		if err == nil || !strings.Contains(err.Error(), "jwt validator is not properly initialized") {
 			t.Fatalf("validateJwt() error = %v, want jwt validator is not properly initialized", err)
 		}
@@ -950,7 +955,7 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 				return &jwt.Token{Claims: claims}, nil
 			},
 		}
-		_, err := validator.validateJwt(pretendString)
+		_, _, err := validator.validateJwt(pretendString)
 		if err != nil {
 			t.Fatalf("validateJwt() error = %v", err)
 		}
@@ -961,6 +966,72 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 			testCatenaClaims(t, mode)
 		})
 	}
+}
+
+// TestJwtValidator_getTokenExpiry verifies how a token's "exp" claim becomes the connections expiry.
+// The configured leeway is added and a token without leeway returns the zero time meaning it does not expire.
+// A malformed claim or nil token is an error
+func TestJwtValidator_getTokenExpiry(t *testing.T) {
+	exp := time.Date(2026, time.November, 16, 12, 0, 0, 0, time.UTC)
+
+	t.Run("expiration without leeway", func(t *testing.T) {
+		v := &jwtValidator{}
+		got, err := v.getTokenExpiry(&jwt.Token{Claims: jwt.MapClaims{"exp": float64(exp.Unix())}})
+		if err != nil {
+			t.Fatalf("getTokenExpiry() error = %v", err)
+		}
+		if !got.Equal(exp) {
+			t.Errorf("getTokenExpiry() = %v, want %v", got, exp)
+		}
+	})
+
+	t.Run("exp plus leeway", func(t *testing.T) {
+		v := &jwtValidator{options: JwtValidationOptions{Leeway: 30 * time.Second}}
+		got, err := v.getTokenExpiry(&jwt.Token{Claims: jwt.MapClaims{"exp": float64(exp.Unix())}})
+		if err != nil {
+			t.Fatalf("getTokenExpiry() error = %v", err)
+		}
+		if want := exp.Add(30 * time.Second); !got.Equal(want) {
+			t.Errorf("getTokenExpiry() = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("negative leeway is ignored", func(t *testing.T) {
+		v := &jwtValidator{options: JwtValidationOptions{Leeway: -time.Minute}}
+		got, err := v.getTokenExpiry(&jwt.Token{Claims: jwt.MapClaims{"exp": float64(exp.Unix())}})
+		if err != nil {
+			t.Fatalf("getTokenExpiry() error = %v", err)
+		}
+		if !got.Equal(exp) {
+			t.Errorf("getTokenExpiry() = %v, want %v", got, exp)
+		}
+	})
+
+	t.Run("no exp", func(t *testing.T) {
+		v := &jwtValidator{options: JwtValidationOptions{Leeway: 30 * time.Second}}
+		got, err := v.getTokenExpiry(&jwt.Token{Claims: jwt.MapClaims{"foo": "bar"}})
+		if err != nil {
+			t.Fatalf("getTokenExpiry() error = %v", err)
+		}
+		if !got.IsZero() {
+			t.Errorf("getTokenExpiry() = %v, want zero", got)
+		}
+	})
+
+	t.Run("malformed exp", func(t *testing.T) {
+		v := &jwtValidator{}
+		_, err := v.getTokenExpiry(&jwt.Token{Claims: jwt.MapClaims{"exp": "tomorrow"}})
+		if err == nil || !strings.Contains(err.Error(), "unable to get expiration time") {
+			t.Fatalf("getTokenExpiry() error = %v, want unable to get expiration time", err)
+		}
+	})
+
+	t.Run("nil token", func(t *testing.T) {
+		v := &jwtValidator{}
+		if _, err := v.getTokenExpiry(nil); err == nil || !strings.Contains(err.Error(), "token or claims are required") {
+			t.Fatalf("getTokenExpiry() error = %v, want token or claims are required", err)
+		}
+	})
 }
 
 func TestJwtValidator_validateClaims(t *testing.T) {

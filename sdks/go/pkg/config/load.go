@@ -205,6 +205,7 @@ func InitOptions(appName string, args []string, initOpts ...InitOption) (Runtime
 		extractString("JWT_ISSUER", "jwt-issuer", "Expected JWT issuer for validating incoming requests", &opts.Server.JwtOptions.Issuer).
 		extractStringSlice("JWT_AUDIENCE", "jwt-audience", "Comma-separated expected JWT audiences for validating incoming requests", &opts.Server.JwtOptions.Audience).
 		extractString("JWT_AUDIENCE_MATCH", "jwt-audience-match", "Whether a token's aud must contain any or all of the expected audiences (any, all)", &opts.Server.JwtOptions.AudienceMatch).
+		extractDuration("JWT_LEEWAY", "jwt-leeway", "Clock-skew tolerance for JWT exp, nbf, and iat claims, also added to a token's exp for connection expiry", &opts.Server.JwtOptions.Leeway).
 		extractBool("JWT_INSECURE_SKIP_SIGNATURE_VALIDATION", "jwt-insecure-skip-signature-validation", "Whether to skip signature validation and validate claims only (insecure).", &opts.Server.JwtOptions.InsecureSkipSignatureValidation).
 		extractDuration("JWT_STARTUP_RETRY_MAX_ELAPSED", "jwt-startup-retry-max-elapsed", "Maximum elapsed time for retrying JWT JWKS discovery during startup", &opts.Server.JwtOptions.StartupRetryMaxElapsedTime).
 		// DashBoard connection-props options
