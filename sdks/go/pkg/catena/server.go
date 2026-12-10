@@ -1106,15 +1106,12 @@ func (s *server) InvokeGetComponentHandler(transportContext TransportContext, re
 	if res.IsError() {
 		return st2138.ComponentResponse{}, res
 	}
-	if component == nil {
-		return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned nil component")
-	}
-	if component.Kind() != req.Kind {
-		return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned a "+component.Kind().String()+" component for a "+req.Kind.String()+" request")
-	}
 	cr := st2138.ComponentResponseOf(component)
 	if cr.Proto == nil {
 		return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned invalid component")
+	}
+	if component.Kind() != req.Kind {
+		return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned a "+component.Kind().String()+" component for a "+req.Kind.String()+" request")
 	}
 	return cr, res
 }

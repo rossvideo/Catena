@@ -1673,6 +1673,24 @@ func TestServer_InvokeGetComponentHandler(t *testing.T) {
 		}
 	})
 
+	// typed-nil pointers should be treated as nil components and return empty ComponentResponse chunks.
+	t.Run("InternalWhenComponentPointerIsTypedNil", func(t *testing.T) {
+		srv := newTestServer(t, true)
+		mockInvokeGateFn(t, srv, EndpointGetComponent, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
+
+		srv.getComponentHandlers[22] = func(HandlerContext, GetComponentRequest) (st2138.Component, StatusResult) {
+			return (*st2138.ParamComponent)(nil), StatusWithCode(StatusCodeOk, "")
+		}
+
+		actual, status := srv.InvokeGetComponentHandler(validTestTransportContext(nil), GetComponentRequest{Slot: 22, Fqoid: "test/param", Kind: st2138.ComponentKindParam})
+		if status.Code != StatusCodeInternal {
+			t.Errorf("expected Internal, got %v", status.Code)
+		}
+		if actual.Proto != nil {
+			t.Errorf("expected empty response, got %v", actual)
+		}
+	})
+
 	// The returned component must match the requested kind.
 	t.Run("InternalWhenKindMismatches", func(t *testing.T) {
 		srv := newTestServer(t, true)

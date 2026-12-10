@@ -118,6 +118,21 @@ func TestDeviceStream(t *testing.T) {
 		}
 	})
 
+	t.Run("typed-nil component pointer fails and sends nothing", func(t *testing.T) {
+		inner := &sliceStream[st2138.DeviceComponent]{}
+		stream := &deviceStream{inner: inner}
+
+		if err := stream.SendDevice(device); err != nil {
+			t.Fatalf("SendDevice returned error: %v", err)
+		}
+		if err := stream.Send((*st2138.ParamComponent)(nil)); !errors.Is(err, ErrNilComponent) {
+			t.Fatalf("Send(nil) error = %v, want ErrNilComponent", err)
+		}
+		if len(inner.Items) != 1 {
+			t.Fatalf("inner received %d chunks, want 1", len(inner.Items))
+		}
+	})
+
 	t.Run("nil device fails and sends nothing", func(t *testing.T) {
 		inner := &sliceStream[st2138.DeviceComponent]{}
 		stream := &deviceStream{inner: inner}

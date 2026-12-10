@@ -246,6 +246,30 @@ func TestComponent_NilProtoPayload(t *testing.T) {
 	}
 }
 
+// typed-nil pointers should be treated as nil components and return empty DeviceComponent / ComponentResponse chunks.
+func TestComponent_NilComponent(t *testing.T) {
+	var testCases = []struct {
+		name      string
+		component Component
+	}{
+		{"ParamComponent", (*ParamComponent)(nil)},
+		{"ConstraintComponent", (*ConstraintComponent)(nil)},
+		{"MenuComponent", (*MenuComponent)(nil)},
+		{"CommandComponent", (*CommandComponent)(nil)},
+		{"LanguagePackComponent", (*LanguagePackComponent)(nil)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if DeviceComponentOf(tc.component).Proto != nil {
+				t.Errorf("DeviceComponentOf(%T) is not empty", tc.component)
+			}
+			if ComponentResponseOf(tc.component).Proto != nil {
+				t.Errorf("ComponentResponseOf(%T) is not empty", tc.component)
+			}
+		})
+	}
+}
+
 func TestComponentKindConstants(t *testing.T) {
 	tests := []struct {
 		name     string

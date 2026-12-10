@@ -163,7 +163,7 @@ var (
 // DeviceComponentOf wraps a component as a DeviceComponent chunk.
 // Returns an empty DeviceComponent if c or its internal proto is nil.
 func DeviceComponentOf(c Component) DeviceComponent {
-	if c == nil {
+	if isNilComponent(c) {
 		return DeviceComponent{}
 	}
 	dc := c.deviceComponent()
@@ -187,7 +187,7 @@ func DeviceComponentOfDevice(d Device) DeviceComponent {
 // ComponentResponseOf wraps a component as a GetComponent response.
 // Returns an empty ComponentResponse if c or its internal proto is nil.
 func ComponentResponseOf(c Component) ComponentResponse {
-	if c == nil {
+	if isNilComponent(c) {
 		return ComponentResponse{}
 	}
 	cr := c.componentResponse()
@@ -297,4 +297,24 @@ func (c LanguagePackComponent) componentResponse() *protos.ComponentResponse {
 
 func (c LanguagePackComponent) payload() *protos.DeviceComponent_ComponentLanguagePack {
 	return &protos.DeviceComponent_ComponentLanguagePack{Language: c.Language, LanguagePack: c.Pack}
+}
+
+func isNilComponent(c Component) bool {
+	if c == nil {
+		return true
+	}
+	switch v := c.(type) {
+	case *ParamComponent:
+		return v == nil
+	case *ConstraintComponent:
+		return v == nil
+	case *MenuComponent:
+		return v == nil
+	case *CommandComponent:
+		return v == nil
+	case *LanguagePackComponent:
+		return v == nil
+	default:
+		return false
+	}
 }
