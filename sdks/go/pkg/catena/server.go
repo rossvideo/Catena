@@ -608,7 +608,7 @@ func (s *server) Logger() *slog.Logger {
 }
 
 // parseToken validates the bearer access token and fills in handlerContext's
-// Token and read/write scopes. handlerContext is left unchanged on error.
+// Token, token expiry, and read/write scopes. handlerContext is left unchanged on error.
 func (s *server) parseToken(handlerContext *HandlerContext, accessToken string) StatusResult {
 	accessToken = strings.TrimSpace(accessToken)
 	if strings.HasPrefix(strings.ToLower(accessToken), "bearer ") {
@@ -621,13 +621,14 @@ func (s *server) parseToken(handlerContext *HandlerContext, accessToken string) 
 		return StatusWithCode(StatusCodeUnauthenticated, "jwt validator is not configured")
 	}
 
-	token, err := s.jwtValidator.validateJwt(accessToken)
+	token, expiry, err := s.jwtValidator.validateJwt(accessToken)
 	if err != nil {
 		s.serverLogger.Warn("Failed to validate access token", "error", err)
 		return StatusWithCode(StatusCodeUnauthenticated, "invalid access token")
 	}
 
 	handlerContext.Token = token
+	handlerContext.tokenExpiry = expiry
 	handlerContext.readScopes, handlerContext.writeScopes = extractTokenScopes(token)
 	return StatusOk()
 }
@@ -643,7 +644,7 @@ func (s *server) parseToken(handlerContext *HandlerContext, accessToken string) 
 // and authorization mode.
 func (s *server) resolveHandlerContext(transportContext TransportContext) (HandlerContext, StatusResult) {
 	handlerContext := HandlerContext{
-		Metadata:        maps.Clone(transportContext.Metadata),
+		Metadata:        normalizeMetadata(transportContext.Metadata),
 		authzEnabled:    s.authzEnabled,
 		requestReceived: time.Now(),
 	}
@@ -655,32 +656,16 @@ func (s *server) resolveHandlerContext(transportContext TransportContext) (Handl
 		}
 	}
 
-	handlerContext.requestStart, handlerContext.requestStartPresent = s.parseRequestStart(transportContext.Metadata)
-	return handlerContext, StatusOk()
-}
-
-// requestStartKey is the name of the optional metadata key carrying the time the
-// client sent the request.
-const requestStartKey = "Request-Start"
-
-// parseRequestStart looks up the Request-Start metadata and parses
-// it. The lookup is case-insensitive because REST header keys are canonicalized
-// (Request-Start) while gRPC metadata keys are lowercase (request-start). A
-// missing value and an invalid one are both reported as absent; an invalid
-// value is logged at debug level and never rejects the request.
-func (s *server) parseRequestStart(metadata map[string][]string) (time.Time, bool) {
-	for key, values := range metadata {
-		if !strings.EqualFold(key, requestStartKey) || len(values) == 0 {
-			continue
-		}
-		start, res := ValidateRequestStart(values[0])
+	// An invalid Request-Start is treated as absent and never rejects the request.
+	if value, ok := handlerContext.MetadataValue(requestStartKey); ok {
+		start, res := ValidateRequestStart(value)
 		if res.IsError() {
-			s.serverLogger.Debug("Ignoring invalid Request-Start metadata", "value", values[0], "error", res.Error)
-			return time.Time{}, false
+			s.serverLogger.Debug("Ignoring invalid Request-Start metadata", "value", value, "error", res.Error)
+		} else {
+			handlerContext.requestStart, handlerContext.requestStartPresent = start, true
 		}
-		return start, true
 	}
-	return time.Time{}, false
+	return handlerContext, StatusOk()
 }
 
 func (s *server) isAccessAllowed(endpointType EndpointType, handlerContext HandlerContext) bool {

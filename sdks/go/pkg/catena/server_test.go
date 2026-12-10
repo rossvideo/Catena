@@ -46,6 +46,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -3319,6 +3320,93 @@ func TestServer_DeregisterConnection_Passthrough(t *testing.T) {
 	}
 }
 
+// TestServer_RegisterTransportConnection_TokenExpiry verifies that registering a transport connection
+// reads the "exp" claim from the access token and stores it on the connection, plus any configured validator leeway.
+// With authz disabled the token is not validated, so no expiry is stored and the connection never expires
+func TestServer_RegisterTransportConnection_TokenExpiry(t *testing.T) {
+	getTokenString := func(t *testing.T, exp time.Time) string {
+		t.Helper()
+		token := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
+			"scope": st2138.ScopeMon,
+			"exp":   float64(exp.Unix()),
+		})
+		signed, err := token.SignedString(jwt.UnsafeAllowNoneSignatureType)
+		if err != nil {
+			t.Fatalf("sign token: %v", err)
+		}
+		return signed
+	}
+
+	// Creates a new server with authz enabled and the given leeway
+	newServerWithLeeway := func(t *testing.T, leeway time.Duration) *server {
+		t.Helper()
+		built, err := NewServer(ServerOptions{
+			AuthzEnabled: true,
+			JwtOptions: JwtValidationOptions{
+				InsecureSkipSignatureValidation: true,
+				Leeway:                          leeway,
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewServer: %v", err)
+		}
+		srv := built.(*server)
+		t.Cleanup(func() { srv.Shutdown(context.Background()) })
+		return srv
+	}
+
+	t.Run("authz enabled stores token expiry", func(t *testing.T) {
+		exp := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+		srv := newServerWithLeeway(t, 0)
+
+		conn, status := srv.RegisterTransportConnection(nil, TransportContext{AccessToken: getTokenString(t, exp)})
+		if status.Code != StatusCodeOk {
+			t.Fatalf("register: code %v (%s)", status.Code, status.Error)
+		}
+		t.Cleanup(func() { srv.DeregisterConnection(conn.ID) })
+
+		got := srv.connectionQueue.(*connectionQueue).getConnectionExpiry(conn)
+		if !got.Equal(exp) {
+			t.Fatalf("expiry = %v, want %v", got, exp)
+		}
+	})
+
+	t.Run("authz enabled adds the validator leeway", func(t *testing.T) {
+		leeway := 30 * time.Second
+		exp := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+		srv := newServerWithLeeway(t, leeway)
+
+		conn, status := srv.RegisterTransportConnection(nil, TransportContext{AccessToken: getTokenString(t, exp)})
+		if status.Code != StatusCodeOk {
+			t.Fatalf("register: code %v (%s)", status.Code, status.Error)
+		}
+		t.Cleanup(func() { srv.DeregisterConnection(conn.ID) })
+
+		want := exp.Add(leeway)
+		got := srv.connectionQueue.(*connectionQueue).getConnectionExpiry(conn)
+		if !got.Equal(want) {
+			t.Fatalf("expiry = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("authz disabled does not store token expiry", func(t *testing.T) {
+		exp := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+		srv := newTestServer(t, false)
+		t.Cleanup(func() { srv.Shutdown(context.Background()) })
+
+		conn, status := srv.RegisterTransportConnection(nil, TransportContext{AccessToken: getTokenString(t, exp)})
+		if status.Code != StatusCodeOk {
+			t.Fatalf("register: code %v (%s)", status.Code, status.Error)
+		}
+		t.Cleanup(func() { srv.DeregisterConnection(conn.ID) })
+
+		got := srv.connectionQueue.(*connectionQueue).getConnectionExpiry(conn)
+		if !got.IsZero() {
+			t.Fatalf("expiry = %v, want zero", got)
+		}
+	})
+}
+
 func TestServer_RegisterTransportConnection_Passthrough(t *testing.T) {
 	called := false
 	transport := &stubTransport{tb: t}
@@ -4149,6 +4237,92 @@ func TestServer_ResolveHandlerContext_RequestTimes(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestServer_ResolveHandlerContext_MetadataKeysLowercased(t *testing.T) {
+	tests := []struct {
+		name     string
+		metadata map[string][]string
+		want     map[string][]string
+	}{
+		{
+			name:     "REST-style keys become lowercase",
+			metadata: map[string][]string{"Content-Type": {"application/json"}, "X-Test-Tenant": {"a"}},
+			want:     map[string][]string{"content-type": {"application/json"}, "x-test-tenant": {"a"}},
+		},
+		{
+			name:     "gRPC-style keys are unchanged",
+			metadata: map[string][]string{"content-type": {"application/grpc"}, "x-test-tenant": {"a"}},
+			want:     map[string][]string{"content-type": {"application/grpc"}, "x-test-tenant": {"a"}},
+		},
+		{
+			// "Request-Start" sorts before "request-start", so its values come first.
+			name:     "keys differing only in case are merged in sorted key order",
+			metadata: map[string][]string{"request-start": {"3"}, "Request-Start": {"1", "2"}},
+			want:     map[string][]string{"request-start": {"1", "2", "3"}},
+		},
+		{
+			name:     "nil stays nil",
+			metadata: nil,
+			want:     nil,
+		},
+	}
+
+	for _, authzEnabled := range []bool{false, true} {
+		for _, tt := range tests {
+			t.Run(fmt.Sprintf("authz=%v/%s", authzEnabled, tt.name), func(t *testing.T) {
+				srv := newTestServer(t, authzEnabled)
+				ctx, status := srv.resolveHandlerContext(validTestTransportContext(tt.metadata))
+				if status.Code != StatusCodeOk {
+					t.Fatalf("expected OK, got %v", status)
+				}
+				if !reflect.DeepEqual(ctx.Metadata, tt.want) {
+					t.Errorf("expected metadata %v, got %v", tt.want, ctx.Metadata)
+				}
+			})
+		}
+	}
+}
+
+func TestServer_ResolveHandlerContext_RequestStartFromEitherKeyStyle(t *testing.T) {
+	want := time.UnixMilli(1700000000123)
+	for _, key := range []string{"Request-Start", "request-start"} {
+		for _, authzEnabled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("authz=%v/%s", authzEnabled, key), func(t *testing.T) {
+				srv := newTestServer(t, authzEnabled)
+				ctx, status := srv.resolveHandlerContext(validTestTransportContext(map[string][]string{key: {"1700000000123"}}))
+				if status.Code != StatusCodeOk {
+					t.Fatalf("expected OK, got %v", status)
+				}
+				start, present := ctx.RequestStart()
+				if !present || !start.Equal(want) {
+					t.Errorf("expected present start %v, got %v (present=%v)", want, start, present)
+				}
+				if got, ok := ctx.MetadataValue("Request-Start"); !ok || got != "1700000000123" {
+					t.Errorf("expected MetadataValue to find Request-Start, got %q (ok=%v)", got, ok)
+				}
+			})
+		}
+	}
+}
+
+// The handler's metadata must not alias the transport's map or slices.
+func TestServer_ResolveHandlerContext_MetadataIsCopied(t *testing.T) {
+	srv := newTestServer(t, false)
+	values := []string{"a"}
+	input := map[string][]string{"x-key": values}
+	ctx, status := srv.resolveHandlerContext(TransportContext{Metadata: input})
+	if status.Code != StatusCodeOk {
+		t.Fatalf("expected OK, got %v", status)
+	}
+	values[0] = "mutated"
+	input["x-other"] = []string{"b"}
+	if got := ctx.Metadata["x-key"]; len(got) != 1 || got[0] != "a" {
+		t.Errorf("expected handler metadata to be unaffected by mutation, got %v", got)
+	}
+	if _, ok := ctx.Metadata["x-other"]; ok {
+		t.Errorf("expected handler metadata to be unaffected by new keys, got %v", ctx.Metadata)
 	}
 }
 
