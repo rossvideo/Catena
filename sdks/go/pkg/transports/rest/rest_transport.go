@@ -427,7 +427,11 @@ func (t *Transport) sendSSEEvent(w http.ResponseWriter, flusher http.Flusher, up
 	return nil
 }
 
-// handleConnect handles GET /st2138-api/v1/connect (SSE streaming)
+// handleConnect handles GET /st2138-api/v1/connect (SSE streaming).
+// The stream ends when the client disconnects, the server shuts the
+// connection down, or the connection's token expires. Token expiry sends a
+// final SSE error event and then returns. A token whose effective expiry
+// has already passed is rejected at registration.
 func (t *Transport) handleConnect(w http.ResponseWriter, r *http.Request) {
 	// Check if the request method is GET
 	if r.Method != http.MethodGet {
@@ -479,7 +483,15 @@ func (t *Transport) handleConnect(w http.ResponseWriter, r *http.Request) {
 			t.log.Info("SSE client disconnected", "connID", conn.ID)
 			return
 		case <-conn.Done:
-			t.log.Info("SSE connection shut down by server", "connID", conn.ID)
+			if conn.CloseReason() == catena.CloseReasonExpired {
+				t.log.Info("SSE connection closed", "connID", conn.ID, "reason", catena.CloseReasonExpired)
+				result := catena.StatusWithCode(catena.StatusCodeUnauthenticated, "Token expired")
+				if err := writeSSEError(w, flusher, t.isDevMode(), result); err != nil {
+					t.log.Error("failed to send SSE Token expired event", "connID", conn.ID, "error", err)
+				}
+				return
+			}
+			t.log.Info("SSE connection shut down by server", "connID", conn.ID, "reason", conn.CloseReason())
 			return
 		case update := <-conn.Updates:
 			if err := t.sendSSEEvent(w, flusher, update); err != nil {
