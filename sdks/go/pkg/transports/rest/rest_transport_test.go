@@ -2570,6 +2570,8 @@ func TestTransport_Connect_TokenExpired(t *testing.T) {
 		IsDev:        true,
 		JwtOptions: catena.JwtValidationOptions{
 			InsecureSkipSignatureValidation: true,
+			Issuer:                          "test",
+			Audience:                        []string{"test"},
 		},
 	})
 	if err != nil {
@@ -2587,8 +2589,16 @@ func TestTransport_Connect_TokenExpired(t *testing.T) {
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		exp := time.Now().Add(3 * time.Second)
 		token := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
-			"scope": st2138.ScopeMon,
-			"exp":   exp.Unix(),
+			"scope":     st2138.ScopeMon,
+			"exp":       exp.Unix(),
+			"iss":       "test",
+			"aud":       []string{"test"},
+			"sub":       "test-user",
+			"nbf":       time.Now().Unix(),
+			"iat":       time.Now().Unix(),
+			"jti":       "test-jti",
+			"azp":       "test-client",
+			"client_id": "test-client-id",
 		})
 
 		signed, err := token.SignedString(jwt.UnsafeAllowNoneSignatureType)

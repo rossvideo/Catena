@@ -47,6 +47,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -357,6 +358,37 @@ func (v *jwtValidator) getTokenExpiry(token *jwt.Token) (time.Time, error) {
 	return expiryTime, nil
 }
 
+// requiredClaims lists every claim an access token must carry. iss, aud, exp,
+// nbf, and iat are also checked by the jwt parser options in validateJwt, so this
+// overlaps with the library on purpose: the required set can be read in one place.
+var requiredClaims = []string{
+	"iss",
+	"sub",
+	"aud",
+	"exp",
+	"nbf",
+	"iat",
+	"jti",
+	"scope",
+}
+
+// requiredOneOf lists groups of claims where at least one must be present.
+var requiredOneOf = [][]string{
+	{"azp", "client_id", "sid"},
+}
+
+// stringClaims are the claims the jwt library cannot validate. When one is
+// present it must be a string and non-empty, except scope. An empty scope is
+// a valid token that grants no access.
+var stringClaims = []string{
+	"sub",
+	"jti",
+	"scope",
+	"azp",
+	"client_id",
+	"sid",
+}
+
 // ValidateJWT verifies a JWT signature against the provided JWKS URL.
 // It fetches, caches, and auto-refreshes the JWKS as needed.
 func (v *jwtValidator) validateJwt(tokenString string) (*jwt.Token, time.Time, error) {
@@ -366,13 +398,16 @@ func (v *jwtValidator) validateJwt(tokenString string) (*jwt.Token, time.Time, e
 		return nil, time.Time{}, fmt.Errorf("jwt is required")
 	}
 
-	// build the parser options based on the validator options.
-	parseOptions := []jwt.ParserOption{jwt.WithValidMethods(v.signingMethods())}
-	if v.options.Issuer != "" {
-		parseOptions = append(parseOptions, jwt.WithIssuer(v.options.Issuer))
-	}
-	if v.options.Audience != "" {
-		parseOptions = append(parseOptions, jwt.WithAudience(v.options.Audience))
+	// Signature verification is the only check InsecureSkipSignatureValidation turns off.
+	// The time-window, issuer, and audience checks stay on in both modes, and are checked
+	// by the jwt library.
+	parseOptions := []jwt.ParserOption{
+		jwt.WithValidMethods(v.signingMethods()),
+		jwt.WithExpirationRequired(),
+		jwt.WithNotBeforeRequired(),
+		jwt.WithIssuedAt(),
+		jwt.WithIssuer(v.options.Issuer),
+		v.audienceOption(),
 	}
 	if v.options.Leeway > 0 {
 		parseOptions = append(parseOptions, jwt.WithLeeway(v.options.Leeway))
@@ -389,6 +424,9 @@ func (v *jwtValidator) validateJwt(tokenString string) (*jwt.Token, time.Time, e
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("validate jwt: %w", err)
 	}
+	if err := enforceRequiredClaims(token); err != nil {
+		return nil, time.Time{}, fmt.Errorf("validate jwt: %w", err)
+	}
 
 	expiry, err := v.getTokenExpiry(token)
 	if err != nil {
@@ -396,6 +434,74 @@ func (v *jwtValidator) validateJwt(tokenString string) (*jwt.Token, time.Time, e
 	}
 
 	return token, expiry, nil
+}
+
+// audienceOption sets the jwt parser option for the relevant audience check.
+// aud must match either all of the expected audiences, or any one of them,
+// depending on the configured AudienceMatch option.
+func (v *jwtValidator) audienceOption() jwt.ParserOption {
+	if v.options.AudienceMatch == AudienceMatchAny {
+		return jwt.WithAudience(v.options.Audience...)
+	}
+	return jwt.WithAllAudiences(v.options.Audience...)
+}
+
+const maxTimeClaim = 253402300799 // float64(time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC).Unix())
+
+// enforceRequiredClaims runs after the parser options in validateJwt have
+// compared iss, aud, exp, nbf, and iat, including Leeway. It checks that every
+// required claim is present, and that the claims the jwt library cannot validate
+// are strings and non-empty, except for scope.
+func enforceRequiredClaims(token *jwt.Token) error {
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok || claims == nil {
+		return fmt.Errorf("invalid claims type %T", token.Claims)
+	}
+	for _, name := range requiredClaims {
+		if _, ok := claims[name]; !ok {
+			return fmt.Errorf("missing required claim: %s", name)
+		}
+	}
+	for _, group := range requiredOneOf {
+		present := slices.ContainsFunc(group, func(name string) bool {
+			_, ok := claims[name]
+			return ok
+		})
+		if !present {
+			return fmt.Errorf("missing required claim: %s", strings.Join(group, " or "))
+		}
+	}
+	for _, claim := range stringClaims {
+		raw, ok := claims[claim]
+		// Not every string claim is required to be present, all that are
+		// required are already checked above.
+		if !ok {
+			continue
+		}
+		value, isString := raw.(string)
+		if !isString {
+			return fmt.Errorf("invalid claim %s: expected string", claim)
+		}
+		if value == "" && claim != "scope" {
+			return fmt.Errorf("invalid claim %s: empty", claim)
+		}
+	}
+	// TODO: The jwt library currently has an overflow hole in the claims validation,
+	// this is a temporary fix to prevent overflows. Remove this once the library is fixed.
+	// Platform dependent overflow handling can cause the library to reject a claim before our
+	// check does, resulting in a different error message.
+	for _, claim := range []string{"exp", "nbf", "iat"} {
+		raw := claims[claim]
+		value, isFloat := raw.(float64)
+		if !isFloat {
+			return fmt.Errorf("invalid claim %s: expected float64", claim)
+		}
+
+		if value < math.MinInt64 || value > maxTimeClaim {
+			return fmt.Errorf("invalid claim %s: value out of range", claim)
+		}
+	}
+	return nil
 }
 
 // validateClaims parses the JWT without validating the signature, and validates the claims based on the provided parser options.
@@ -430,8 +536,12 @@ func (v *jwtValidator) validateSignatureAndClaims(tokenString string, parseOptio
 }
 
 // extractTokenScopes extracts the scopes from the token and returns them as a map of strings.
-// The map is keyed by the scope name and the value is a struct{} to act as a set in Go
+// The map is keyed by the scope name and the value is a struct{} to act as a set in Go.
 // The function returns the read and write scopes as separate maps.
+//
+// validateJwt rejects a missing or non-string scope before the request path
+// reaches this function. The fallbacks below stay so a direct caller still
+// gets empty sets instead of panicking.
 func extractTokenScopes(token *jwt.Token) (map[string]struct{}, map[string]struct{}) {
 	readScopes := make(map[string]struct{})
 	writeScopes := make(map[string]struct{})

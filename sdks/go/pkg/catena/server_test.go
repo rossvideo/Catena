@@ -107,19 +107,22 @@ func assertAllEndpointsCovered(t *testing.T, covered []EndpointType, excluded ..
 
 func makeTestJwtToken(t *testing.T, scopes []string) string {
 	t.Helper()
-	token := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
-		"scope": strings.Join(scopes, " "),
-	})
-	signedToken, err := token.SignedString(jwt.UnsafeAllowNoneSignatureType)
-	if err != nil {
-		t.Fatalf("Failed to sign JWT token: %v", err)
-	}
-	return signedToken
+	return signTestToken(t, jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, conformantClaims(strings.Join(scopes, " ")))
 }
 
-const validTestJWT = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJzY29wZSI6InJlYWQgd3JpdGUgYWxsIHN0MjEzODpvcDp3In0."
-const validTestJWTWithoutExecuteCommandScope = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJzY29wZSI6InJlYWQgd3JpdGUgYWxsIn0."
-const validTestJWTWithCfgScope = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJzY29wZSI6InN0MjEzODpjZmcifQ."
+func signNoneToken(claims jwt.MapClaims) string {
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodNone, claims).SignedString(jwt.UnsafeAllowNoneSignatureType)
+	if err != nil {
+		panic(err)
+	}
+	return signed
+}
+
+var (
+	validTestJWT                           = signNoneToken(conformantClaims("read write all st2138:op:w"))
+	validTestJWTWithoutExecuteCommandScope = signNoneToken(conformantClaims("read write all"))
+	validTestJWTWithCfgScope               = signNoneToken(conformantClaims("st2138:cfg"))
+)
 
 func newTestServer(t *testing.T, authzEnabled bool) *server {
 	t.Helper()
@@ -127,10 +130,9 @@ func newTestServer(t *testing.T, authzEnabled bool) *server {
 	srv, err := NewServer(ServerOptions{
 		MaxConnections: 100,
 		AuthzEnabled:   authzEnabled,
-		JwtOptions: JwtValidationOptions{
-			// leave everything else unset for testing which will disable all claims checking
-			InsecureSkipSignatureValidation: true, // skip signature validation for testing
-		},
+		// Signature verification is off so tests can use unsigned tokens.
+		// Required-claim, issuer, and audience checks still run.
+		JwtOptions: testJwtOptions(),
 	})
 	if err != nil {
 		t.Fatalf("NewServer() error = %v", err)
@@ -207,6 +209,59 @@ func TestServer_IsDev(t *testing.T) {
 	}
 }
 
+func TestNewServer_AuthzRequiresIssuerAndAudience(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*JwtValidationOptions)
+		want   string
+	}{
+		{"missing issuer", func(o *JwtValidationOptions) { o.Issuer = "" }, "JwtOptions.Issuer"},
+		{"blank issuer", func(o *JwtValidationOptions) { o.Issuer = "  " }, "JwtOptions.Issuer"},
+		{"missing audience", func(o *JwtValidationOptions) { o.Audience = nil }, "JwtOptions.Audience"},
+		{"empty audience entry", func(o *JwtValidationOptions) { o.Audience = []string{testAudience, ""} }, "JwtOptions.Audience"},
+		{"unknown audience match", func(o *JwtValidationOptions) { o.AudienceMatch = "some" }, "audience match"},
+	}
+	// Skipping signature validation does not excuse a missing issuer or audience.
+	for _, insecure := range []bool{true, false} {
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("%s insecure=%v", tc.name, insecure), func(t *testing.T) {
+				opts := testJwtOptions()
+				opts.InsecureSkipSignatureValidation = insecure
+				tc.mutate(&opts)
+
+				srv, err := NewServer(ServerOptions{AuthzEnabled: true, JwtOptions: opts})
+				if err == nil {
+					t.Fatalf("NewServer() = %v, want an error", srv)
+				}
+				if !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("NewServer() error = %v, want it to mention %q", err, tc.want)
+				}
+			})
+		}
+	}
+
+	t.Run("both missing are both reported", func(t *testing.T) {
+		_, err := NewServer(ServerOptions{
+			AuthzEnabled: true,
+			JwtOptions:   JwtValidationOptions{InsecureSkipSignatureValidation: true},
+		})
+		if err == nil {
+			t.Fatal("NewServer() error = nil, want an error")
+		}
+		for _, field := range []string{"JwtOptions.Issuer", "JwtOptions.Audience"} {
+			if !strings.Contains(err.Error(), field) {
+				t.Errorf("NewServer() error = %v, want it to mention %q", err, field)
+			}
+		}
+	})
+
+	t.Run("not required when authz is disabled", func(t *testing.T) {
+		if _, err := NewServer(ServerOptions{AuthzEnabled: false}); err != nil {
+			t.Fatalf("NewServer() error = %v", err)
+		}
+	})
+}
+
 func TestServer_ParseToken(t *testing.T) {
 	t.Run("ParsesTokenAndScopes", func(t *testing.T) {
 		srv := newTestServer(t, true)
@@ -281,6 +336,35 @@ func TestServer_ParseToken(t *testing.T) {
 					t.Fatalf("expected handler context to be unchanged on parse failure, got %+v", ctx)
 				}
 			})
+		}
+	})
+
+	t.Run("MissingClaimLogsAndStaysGeneric", func(t *testing.T) {
+		var buf bytes.Buffer
+		log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		built, err := NewServer(ServerOptions{
+			MaxConnections: 100,
+			AuthzEnabled:   true,
+			Logger:         log,
+			JwtOptions:     testJwtOptions(),
+		})
+		if err != nil {
+			t.Fatalf("NewServer() error = %v", err)
+		}
+		srv := built.(*server)
+
+		claims := conformantClaims("st2138:op")
+		delete(claims, "jti")
+		ctx := HandlerContext{authzEnabled: true}
+		status := srv.parseToken(&ctx, signTestToken(t, jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, claims))
+		if status.Code != StatusCodeUnauthenticated {
+			t.Fatalf("expected UNAUTHENTICATED, got %v", status)
+		}
+		if status.Error != "invalid access token" {
+			t.Fatalf("expected generic client message, got %q", status.Error)
+		}
+		if !strings.Contains(buf.String(), "jti") {
+			t.Fatalf("expected server log to name the failing claim, got %s", buf.String())
 		}
 	})
 }
@@ -3194,10 +3278,9 @@ func TestServer_DeregisterConnection_Passthrough(t *testing.T) {
 func TestServer_RegisterTransportConnection_TokenExpiry(t *testing.T) {
 	getTokenString := func(t *testing.T, exp time.Time) string {
 		t.Helper()
-		token := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
-			"scope": st2138.ScopeMon,
-			"exp":   float64(exp.Unix()),
-		})
+		claims := conformantClaims("st2138:mon")
+		claims["exp"] = float64(exp.Unix())
+		token := jwt.NewWithClaims(jwt.SigningMethodNone, claims)
 		signed, err := token.SignedString(jwt.UnsafeAllowNoneSignatureType)
 		if err != nil {
 			t.Fatalf("sign token: %v", err)
@@ -3211,6 +3294,8 @@ func TestServer_RegisterTransportConnection_TokenExpiry(t *testing.T) {
 		built, err := NewServer(ServerOptions{
 			AuthzEnabled: true,
 			JwtOptions: JwtValidationOptions{
+				Issuer:                          testIssuer,
+				Audience:                        []string{testAudience},
 				InsecureSkipSignatureValidation: true,
 				Leeway:                          leeway,
 			},

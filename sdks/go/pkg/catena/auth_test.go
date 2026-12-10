@@ -49,6 +49,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -416,21 +417,476 @@ func TestNewJwtValidator_Retry(t *testing.T) {
 	})
 }
 
+// wantRequiredClaims is the spec for the always-required claims, kept apart from
+// the production list so dropping one from requiredClaims fails a test.
+var wantRequiredClaims = []string{
+	"iss",
+	"sub",
+	"aud",
+	"exp",
+	"nbf",
+	"iat",
+	"jti",
+	"scope",
+}
+
+// The issuer and audience every test validator expects. conformantClaims carries them.
+const (
+	testIssuer   = "https://issuer.example"
+	testAudience = "catena-demo"
+)
+
+// testJwtOptions returns the options NewServer needs when authorization is on:
+// signature validation off, with the issuer and audience conformantClaims carries.
+func testJwtOptions() JwtValidationOptions {
+	return JwtValidationOptions{
+		InsecureSkipSignatureValidation: true,
+		Issuer:                          testIssuer,
+		Audience:                        []string{testAudience},
+		AudienceMatch:                   AudienceMatchAll,
+	}
+}
+
+// conformantClaims returns a claim set that satisfies the Catena access-token
+// rules: every always-required claim, azp, client_id set, and sid omitted.
+func conformantClaims(scope string) jwt.MapClaims {
+	issued := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	expires := time.Date(3005, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	return jwt.MapClaims{
+		"iss":       testIssuer,
+		"sub":       "test-user",
+		"aud":       testAudience,
+		"exp":       float64(expires),
+		"nbf":       float64(issued),
+		"iat":       float64(issued),
+		"jti":       "test-jti",
+		"scope":     scope,
+		"azp":       "test-client",
+		"client_id": "test-client-id",
+	}
+}
+
+func signTestToken(t *testing.T, method jwt.SigningMethod, key any, claims jwt.MapClaims) string {
+	t.Helper()
+	signed, err := jwt.NewWithClaims(method, claims).SignedString(key)
+	if err != nil {
+		t.Fatalf("SignedString() error = %v", err)
+	}
+	return signed
+}
+
+const testHMACSecret = "secret"
+
+type jwtTestMode struct {
+	name     string
+	insecure bool
+	options  JwtValidationOptions
+}
+
+func insecureJWTMode() jwtTestMode {
+	return jwtTestMode{
+		name:     "skip signature",
+		insecure: true,
+		options:  testJwtOptions(),
+	}
+}
+
+func signedJWTMode() jwtTestMode {
+	return jwtTestMode{
+		name: "verify signature",
+		options: JwtValidationOptions{
+			AllowedAlgs:   []string{jwt.SigningMethodHS256.Alg()},
+			Issuer:        testIssuer,
+			Audience:      []string{testAudience},
+			AudienceMatch: AudienceMatchAll,
+		},
+	}
+}
+
+func (m jwtTestMode) sign(t *testing.T, claims jwt.MapClaims) string {
+	t.Helper()
+	if m.insecure {
+		return signTestToken(t, jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, claims)
+	}
+	return signTestToken(t, jwt.SigningMethodHS256, []byte(testHMACSecret), claims)
+}
+
+func (m jwtTestMode) validator(t *testing.T, mutate func(*JwtValidationOptions)) *jwtValidator {
+	t.Helper()
+	opts := m.options
+	if mutate != nil {
+		mutate(&opts)
+	}
+	v := &jwtValidator{options: opts}
+	if m.insecure {
+		v.validateFn = v.validateClaims
+		return v
+	}
+	v.keyfunc = func(*jwt.Token) (any, error) { return []byte(testHMACSecret), nil }
+	v.validateFn = v.validateSignatureAndClaims
+	return v
+}
+
+func requireJWTError(t *testing.T, err error, fragment string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("validateJwt() error = nil, want failure mentioning %q", fragment)
+	}
+	if !strings.Contains(err.Error(), fragment) {
+		t.Fatalf("validateJwt() error = %v, want it to mention %q", err, fragment)
+	}
+}
+
+func testValidClaims(t *testing.T, mode jwtTestMode, claims jwt.MapClaims) {
+	t.Helper()
+	token := mode.sign(t, claims)
+	if _, _, err := mode.validator(t, nil).validateJwt(token); err != nil {
+		t.Fatalf("validateJwt() error = %v", err)
+	}
+}
+
+func testInvalidClaims(t *testing.T, mode jwtTestMode, claims jwt.MapClaims, fragment string) {
+	t.Helper()
+	token := mode.sign(t, claims)
+	_, _, err := mode.validator(t, nil).validateJwt(token)
+	requireJWTError(t, err, fragment)
+}
+
+func testCatenaClaims(t *testing.T, mode jwtTestMode) {
+	t.Helper()
+
+	t.Run("conformant token", func(t *testing.T) {
+		testValidClaims(t, mode, conformantClaims("st2138:op"))
+	})
+
+	t.Run("audience array", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = []string{"catena-demo"}
+		testValidClaims(t, mode, claims)
+	})
+
+	for _, name := range wantRequiredClaims {
+		t.Run("missing "+name, func(t *testing.T) {
+			claims := conformantClaims("st2138:op")
+			delete(claims, name)
+			testInvalidClaims(t, mode, claims, name)
+		})
+	}
+
+	t.Run("only azp", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		delete(claims, "client_id")
+		testValidClaims(t, mode, claims)
+	})
+
+	t.Run("only client_id", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		delete(claims, "azp")
+		testValidClaims(t, mode, claims)
+	})
+
+	t.Run("neither azp nor client_id", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		delete(claims, "azp")
+		delete(claims, "client_id")
+		testInvalidClaims(t, mode, claims, "azp or client_id")
+	})
+
+	t.Run("empty, but present azp", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["azp"] = ""
+		testInvalidClaims(t, mode, claims, "azp")
+	})
+
+	t.Run("empty, but present client_id", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["client_id"] = ""
+		testInvalidClaims(t, mode, claims, "client_id")
+	})
+
+	t.Run("without sid", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		delete(claims, "sid")
+		testValidClaims(t, mode, claims)
+	})
+
+	t.Run("sid present", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["sid"] = "session-1"
+		testValidClaims(t, mode, claims)
+	})
+
+	t.Run("empty, but present sid", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["sid"] = ""
+		testInvalidClaims(t, mode, claims, "sid")
+	})
+
+	t.Run("empty, but present sub", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["sub"] = ""
+		testInvalidClaims(t, mode, claims, "sub")
+	})
+
+	t.Run("empty, but present jti", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["jti"] = ""
+		testInvalidClaims(t, mode, claims, "jti")
+	})
+
+	t.Run("empty scope", func(t *testing.T) {
+		testValidClaims(t, mode, conformantClaims(""))
+	})
+
+	t.Run("wrong type jti", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["jti"] = 1
+		testInvalidClaims(t, mode, claims, "jti")
+	})
+
+	t.Run("wrong type azp", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["azp"] = 1
+		testInvalidClaims(t, mode, claims, "azp")
+	})
+
+	t.Run("wrong type client_id", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["client_id"] = 1
+		testInvalidClaims(t, mode, claims, "client_id")
+	})
+
+	t.Run("wrong type scope", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["scope"] = []string{"st2138:op"}
+		testInvalidClaims(t, mode, claims, "scope")
+	})
+
+	t.Run("wrong type sub", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["sub"] = 1
+		testInvalidClaims(t, mode, claims, "sub")
+	})
+
+	t.Run("wrong type sid", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["sid"] = 1
+		testInvalidClaims(t, mode, claims, "sid")
+	})
+
+	t.Run("wrong type aud", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = 1
+		testInvalidClaims(t, mode, claims, "aud")
+	})
+
+	t.Run("wrong type iss", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["iss"] = 1
+		testInvalidClaims(t, mode, claims, "iss")
+	})
+
+	t.Run("wrong type exp", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["exp"] = "1"
+		testInvalidClaims(t, mode, claims, "exp")
+	})
+
+	t.Run("wrong type nbf", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["nbf"] = "1"
+		testInvalidClaims(t, mode, claims, "nbf")
+	})
+
+	t.Run("wrong type iat", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["iat"] = "1"
+		testInvalidClaims(t, mode, claims, "iat")
+	})
+
+	// Issuer and audience are always compared. The jwt library also treats an
+	// empty value as missing, so "" and [] are rejected the same way as an absent claim.
+	t.Run("issuer mismatch", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["iss"] = "https://other.example"
+		testInvalidClaims(t, mode, claims, "iss")
+	})
+
+	t.Run("empty, but present iss", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["iss"] = ""
+		testInvalidClaims(t, mode, claims, "iss")
+	})
+
+	t.Run("audience mismatch", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = "some-other-audience"
+		testInvalidClaims(t, mode, claims, "aud")
+	})
+
+	t.Run("empty, but present aud", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = ""
+		testInvalidClaims(t, mode, claims, "aud")
+	})
+
+	t.Run("empty audience array", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = []string{}
+		testInvalidClaims(t, mode, claims, "aud")
+	})
+
+	t.Run("audience array with a match", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = []string{"some-other-audience", testAudience}
+		testValidClaims(t, mode, claims)
+	})
+
+	t.Run("audience array without a match", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = []string{"some-other-audience", "another-audience"}
+		testInvalidClaims(t, mode, claims, "audience")
+	})
+
+	// validateWithAudience validates a token whose aud is tokenAud against the
+	// expected audiences and match mode.
+	validateWithAudience := func(t *testing.T, tokenAud any, match AudienceMatch, expected ...string) error {
+		t.Helper()
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = tokenAud
+		_, _, err := mode.validator(t, func(opts *JwtValidationOptions) {
+			opts.Audience = expected
+			opts.AudienceMatch = match
+		}).validateJwt(mode.sign(t, claims))
+		return err
+	}
+
+	t.Run("any of several expected audiences", func(t *testing.T) {
+		if err := validateWithAudience(t, "aud-b", AudienceMatchAny, "aud-a", "aud-b"); err != nil {
+			t.Fatalf("validateJwt() error = %v", err)
+		}
+		if err := validateWithAudience(t, "aud-c", AudienceMatchAny, "aud-a", "aud-b"); err == nil {
+			t.Fatal("validateJwt() error = nil, want an audience mismatch")
+		}
+	})
+
+	t.Run("all expected audiences", func(t *testing.T) {
+		if err := validateWithAudience(t, []string{"aud-a", "aud-b", "aud-c"}, AudienceMatchAll, "aud-a", "aud-b"); err != nil {
+			t.Fatalf("validateJwt() error = %v", err)
+		}
+		if err := validateWithAudience(t, []string{"aud-a", "aud-c"}, AudienceMatchAll, "aud-a", "aud-b"); err == nil {
+			t.Fatal("validateJwt() error = nil, want a missing audience")
+		}
+		if err := validateWithAudience(t, "aud-a", AudienceMatchAll, "aud-a", "aud-b"); err == nil {
+			t.Fatal("validateJwt() error = nil, want a missing audience")
+		}
+	})
+
+	// A zero date is the Unix epoch.
+	t.Run("nbf of zero", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["nbf"] = float64(0)
+		testValidClaims(t, mode, claims)
+	})
+
+	t.Run("iat of zero", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["iat"] = float64(0)
+		testValidClaims(t, mode, claims)
+	})
+
+	t.Run("exp of zero is expired", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["exp"] = float64(0)
+		testInvalidClaims(t, mode, claims, "expired")
+	})
+
+	now := time.Now()
+	validExp := now.Add(time.Hour)
+	validNbf := now.Add(-time.Hour)
+	validIat := now.Add(-time.Hour)
+
+	timeCases := []struct {
+		name    string
+		exp     time.Time
+		nbf     time.Time
+		iat     time.Time
+		leeway  time.Duration
+		wantErr string
+	}{
+		{name: "expired", exp: now.Add(-time.Minute), nbf: validNbf, iat: validIat, wantErr: "expired"},
+		{name: "not yet valid", exp: validExp, nbf: now.Add(time.Minute), iat: validIat, wantErr: "not valid yet"},
+		{name: "future iat", exp: validExp, nbf: validNbf, iat: now.Add(time.Minute), wantErr: "used before issued"},
+		{name: "exp within leeway", exp: now.Add(-30 * time.Second), nbf: validNbf, iat: validIat, leeway: 2 * time.Minute},
+		{name: "exp outside leeway", exp: now.Add(-3 * time.Minute), nbf: validNbf, iat: validIat, leeway: 2 * time.Minute, wantErr: "expired"},
+		{name: "nbf within leeway", exp: validExp, nbf: now.Add(30 * time.Second), iat: validIat, leeway: 2 * time.Minute},
+		{name: "nbf outside leeway", exp: validExp, nbf: now.Add(3 * time.Minute), iat: validIat, leeway: 2 * time.Minute, wantErr: "not valid yet"},
+		{name: "iat within leeway", exp: validExp, nbf: validNbf, iat: now.Add(30 * time.Second), leeway: 2 * time.Minute},
+		{name: "iat outside leeway", exp: validExp, nbf: validNbf, iat: now.Add(3 * time.Minute), leeway: 2 * time.Minute, wantErr: "used before issued"},
+	}
+	for _, tc := range timeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := conformantClaims("st2138:op")
+			claims["exp"] = float64(tc.exp.Unix())
+			claims["nbf"] = float64(tc.nbf.Unix())
+			claims["iat"] = float64(tc.iat.Unix())
+			token := mode.sign(t, claims)
+			_, _, err := mode.validator(t, func(opts *JwtValidationOptions) {
+				opts.Leeway = tc.leeway
+			}).validateJwt(token)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("validateJwt() error = %v", err)
+				}
+				return
+			}
+			requireJWTError(t, err, tc.wantErr)
+		})
+	}
+
+	for _, claim := range []string{"exp", "nbf", "iat"} {
+		t.Run(claim+" overflow", func(t *testing.T) {
+			claims := conformantClaims("st2138:op")
+			claims[claim] = float64(1 << 64)
+			testInvalidClaims(t, mode, claims, claim)
+
+			claims[claim] = float64(-1 << 64)
+			testInvalidClaims(t, mode, claims, claim)
+
+			claims[claim] = math.Nextafter(float64(1<<63), 0)
+			testInvalidClaims(t, mode, claims, claim)
+
+			if claim == "exp" {
+				// The jwt library will return future value errors for nbf and iat, but not exp,
+				// so don't have to worry about overflows at this value.
+				claims[claim] = float64(maxTimeClaim + 1)
+				testInvalidClaims(t, mode, claims, claim)
+			}
+		})
+	}
+}
+
+func TestRequiredClaims(t *testing.T) {
+	// exp, nbf, and iat are also enforced by parser options. They must stay in
+	// the list so the full required set is readable in one place.
+	if !slices.Equal(requiredClaims, wantRequiredClaims) {
+		t.Fatalf("requiredClaims = %v, want %v", requiredClaims, wantRequiredClaims)
+	}
+}
+
 func TestJwtValidator_validateJwt(t *testing.T) {
 	expiry := time.Date(2026, time.November, 16, 12, 0, 0, 0, time.UTC)
 	pretendString := "ThisIsNotARealTokenButWeCanPretend"
 	t.Run("success", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["foo"] = "bar"
+		claims["exp"] = float64(expiry.Unix())
 		validator := &jwtValidator{
 			validateFn: func(tokenString string, parseOptions []jwt.ParserOption) (*jwt.Token, error) {
 				if tokenString != pretendString {
 					t.Fatalf("validateFn got tokenString = %q, want %q", tokenString, pretendString)
 				}
-				return &jwt.Token{
-					Claims: jwt.MapClaims{
-						"foo": "bar",
-						"exp": float64(expiry.Unix()),
-					},
-				}, nil
+				return &jwt.Token{Claims: claims}, nil
 			},
 		}
 		token, tokenExpiry, err := validator.validateJwt(pretendString)
@@ -440,12 +896,12 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("validateJwt() error = %v", err)
 		}
-		claims, ok := token.Claims.(jwt.MapClaims)
+		got, ok := token.Claims.(jwt.MapClaims)
 		if !ok {
 			t.Fatalf("validateJwt() got claims of type %T, want jwt.MapClaims", token.Claims)
 		}
-		if claims["foo"] != "bar" {
-			t.Fatalf("validateJwt() got claims[\"foo\"] = %v, want \"bar\"", claims["foo"])
+		if got["foo"] != "bar" {
+			t.Fatalf("validateJwt() got claims[\"foo\"] = %v, want \"bar\"", got["foo"])
 		}
 	})
 
@@ -477,30 +933,14 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 		}
 	})
 
-	// The token passes validation, but its "exp" claim is not a number, so validateJwt must fail rather
-	// than return a token with no expiry
-	t.Run("failed to get token expiry", func(t *testing.T) {
-		validator := &jwtValidator{
-			validateFn: func(tokenString string, parseOptions []jwt.ParserOption) (*jwt.Token, error) {
-				return &jwt.Token{
-					Claims: jwt.MapClaims{
-						"exp": "invalidExpiry",
-					},
-				}, nil
-			},
-		}
-
-		_, _, err := validator.validateJwt(pretendString)
-		if err == nil || !strings.Contains(err.Error(), "failed to get token expiry") {
-			t.Fatalf("validateJwt() error = %v, want failed to get token expiry", err)
-		}
-	})
-
 	t.Run("with claims", func(t *testing.T) {
+		claims := conformantClaims("st2138:op")
+		claims["aud"] = "aud-a"
+		claims["iss"] = "issuer-a"
 		validator := &jwtValidator{
 			options: JwtValidationOptions{
 				AllowedAlgs: []string{jwt.SigningMethodHS256.Alg()},
-				Audience:    "aud-a",
+				Audience:    []string{"aud-a"},
 				Issuer:      "issuer-a",
 				Leeway:      10,
 			},
@@ -508,15 +948,11 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 				if tokenString != pretendString {
 					t.Fatalf("validateFn got tokenString = %q, want %q", tokenString, pretendString)
 				}
-				if len(parseOptions) != 4 {
-					t.Fatalf("validateFn got %d parseOptions, want 3", len(parseOptions))
+				// valid methods, exp, nbf, iat, issuer, audience, and leeway.
+				if len(parseOptions) != 7 {
+					t.Fatalf("validateFn got %d parseOptions, want 7", len(parseOptions))
 				}
-				return &jwt.Token{
-					Claims: jwt.MapClaims{
-						"foo": "bar",
-						"aud": "aud-a",
-					},
-				}, nil
+				return &jwt.Token{Claims: claims}, nil
 			},
 		}
 		_, _, err := validator.validateJwt(pretendString)
@@ -524,6 +960,12 @@ func TestJwtValidator_validateJwt(t *testing.T) {
 			t.Fatalf("validateJwt() error = %v", err)
 		}
 	})
+
+	for _, mode := range []jwtTestMode{insecureJWTMode(), signedJWTMode()} {
+		t.Run(mode.name, func(t *testing.T) {
+			testCatenaClaims(t, mode)
+		})
+	}
 }
 
 // TestJwtValidator_getTokenExpiry verifies how a token's "exp" claim becomes the connections expiry.
@@ -596,23 +1038,20 @@ func TestJwtValidator_validateClaims(t *testing.T) {
 	validator := &jwtValidator{}
 
 	t.Run("success", func(t *testing.T) {
-		tokenString, err := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
-			"foo": "bar",
-		}).SignedString(jwt.UnsafeAllowNoneSignatureType)
-		if err != nil {
-			t.Fatalf("SignedString() error = %v", err)
-		}
+		claims := conformantClaims("st2138:op")
+		claims["foo"] = "bar"
+		tokenString := signTestToken(t, jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, claims)
 
 		token, err := validator.validateClaims(tokenString, nil)
 		if err != nil {
 			t.Fatalf("validateClaims() error = %v", err)
 		}
-		claims, ok := token.Claims.(jwt.MapClaims)
+		got, ok := token.Claims.(jwt.MapClaims)
 		if !ok {
 			t.Fatalf("validateClaims() got claims of type %T, want jwt.MapClaims", token.Claims)
 		}
-		if claims["foo"] != "bar" {
-			t.Fatalf("validateClaims() got claims[\"foo\"] = %v, want \"bar\"", claims["foo"])
+		if got["foo"] != "bar" {
+			t.Fatalf("validateClaims() got claims[\"foo\"] = %v, want \"bar\"", got["foo"])
 		}
 	})
 
@@ -624,13 +1063,10 @@ func TestJwtValidator_validateClaims(t *testing.T) {
 	})
 
 	t.Run("missing claims", func(t *testing.T) {
-		tokenString, err := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
-			"foo": "Bar",
-		}).SignedString(jwt.UnsafeAllowNoneSignatureType)
-		if err != nil {
-			t.Fatalf("SignedString() error = %v", err)
-		}
-		_, err = validator.validateClaims(tokenString, []jwt.ParserOption{jwt.WithAudience("aud-a")})
+		claims := conformantClaims("st2138:op")
+		delete(claims, "aud")
+		tokenString := signTestToken(t, jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, claims)
+		_, err := validator.validateClaims(tokenString, []jwt.ParserOption{jwt.WithAudience("aud-a")})
 		if err == nil || !strings.Contains(err.Error(), "token is missing required claim: aud") {
 			t.Fatalf("validateClaims() error = %v, want token is missing required claim: aud", err)
 		}
@@ -645,35 +1081,27 @@ func TestJwtValidator_validateSignatureAndClaims(t *testing.T) {
 	}
 
 	t.Run("success", func(t *testing.T) {
-		tokenString, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-			"foo": "bar",
-		}).SignedString([]byte("secret"))
-		if err != nil {
-			t.Fatalf("SignedString() error = %v", err)
-		}
+		claims := conformantClaims("st2138:op")
+		claims["foo"] = "bar"
+		tokenString := signTestToken(t, jwt.SigningMethodHS256, []byte("secret"), claims)
 
 		token, err := validator.validateSignatureAndClaims(tokenString, nil)
 		if err != nil {
 			t.Fatalf("validateSignatureAndClaims() error = %v", err)
 		}
-		claims, ok := token.Claims.(jwt.MapClaims)
+		got, ok := token.Claims.(jwt.MapClaims)
 		if !ok {
 			t.Fatalf("validateSignatureAndClaims() got claims of type %T, want jwt.MapClaims", token.Claims)
 		}
-		if claims["foo"] != "bar" {
-			t.Fatalf("validateSignatureAndClaims() got claims[\"foo\"] = %v, want \"bar\"", claims["foo"])
+		if got["foo"] != "bar" {
+			t.Fatalf("validateSignatureAndClaims() got claims[\"foo\"] = %v, want \"bar\"", got["foo"])
 		}
 	})
 
 	t.Run("invalid signature", func(t *testing.T) {
-		tokenString, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-			"foo": "bar",
-		}).SignedString([]byte("wrong secret"))
-		if err != nil {
-			t.Fatalf("SignedString() error = %v", err)
-		}
+		tokenString := signTestToken(t, jwt.SigningMethodHS256, []byte("wrong secret"), conformantClaims("st2138:op"))
 
-		_, err = validator.validateSignatureAndClaims(tokenString, nil)
+		_, err := validator.validateSignatureAndClaims(tokenString, nil)
 		if err == nil || !strings.Contains(err.Error(), "signature is invalid") {
 			t.Fatalf("validateSignatureAndClaims() error = %v, want signature is invalid", err)
 		}
@@ -681,13 +1109,8 @@ func TestJwtValidator_validateSignatureAndClaims(t *testing.T) {
 
 	t.Run("keyfunc not initialized", func(t *testing.T) {
 		v := &jwtValidator{}
-		tokenString, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-			"foo": "bar",
-		}).SignedString([]byte("secret"))
-		if err != nil {
-			t.Fatalf("SignedString() error = %v", err)
-		}
-		_, err = v.validateSignatureAndClaims(tokenString, nil)
+		tokenString := signTestToken(t, jwt.SigningMethodHS256, []byte("secret"), conformantClaims("st2138:op"))
+		_, err := v.validateSignatureAndClaims(tokenString, nil)
 		if err == nil || !strings.Contains(err.Error(), "keyfunc is not initialized") {
 			t.Fatalf("validateSignatureAndClaims() error = %v, want keyfunc is not initialized", err)
 		}
