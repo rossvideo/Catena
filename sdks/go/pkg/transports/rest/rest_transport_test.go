@@ -1933,16 +1933,44 @@ func TestWriteError(t *testing.T) {
 	})
 
 	t.Run("status", func(t *testing.T) {
-		transport, runtime := makeTestTransport(t)
-		runtime.Dev = false
-		rec := httptest.NewRecorder()
-		transport.writeError(rec, fmt.Errorf("detail: %w", errUnsupportedMediaType))
+		cases := []struct {
+			name   string
+			err    error
+			status int
+		}{
+			{"missing content type", errMissingContentType, http.StatusBadRequest},
+			{"invalid content type", errInvalidContentType, http.StatusBadRequest},
+			{"unsupported media type", errUnsupportedMediaType, http.StatusUnsupportedMediaType},
+			{"read body", errReadBody, http.StatusBadRequest},
+			{"malformed body", errMalformedBody, http.StatusBadRequest},
+			{"invalid value", errInvalidValue, http.StatusBadRequest},
+			{"method not allowed", errMethodNotAllowed, http.StatusMethodNotAllowed},
+		}
+		for _, tc := range cases {
+			for _, wrapped := range []bool{false, true} {
+				for _, dev := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/wrapped=%t/dev=%t", tc.name, wrapped, dev), func(t *testing.T) {
+						transport, runtime := makeTestTransport(t)
+						runtime.Dev = dev
+						err := tc.err
+						if wrapped {
+							err = fmt.Errorf("detail: %w", err)
+						}
+						rec := httptest.NewRecorder()
+						transport.writeError(rec, err)
 
-		assertStatus(t, rec, http.StatusUnsupportedMediaType)
-		assertContentType(t, rec, "application/json")
-		expected := http.StatusText(http.StatusUnsupportedMediaType)
-		if got := assertHasError(t, rec); got != expected {
-			t.Errorf("expected error %q, got %q", expected, got)
+						assertStatus(t, rec, tc.status)
+						assertContentType(t, rec, "application/json")
+						expected := http.StatusText(tc.status)
+						if dev {
+							expected = err.Error()
+						}
+						if got := assertHasError(t, rec); got != expected {
+							t.Errorf("expected error %q, got %q", expected, got)
+						}
+					})
+				}
+			}
 		}
 	})
 }
