@@ -1045,11 +1045,17 @@ func (s *server) InvokeGetValueHandler(transportContext TransportContext, req Ge
 // nil is Internal: the handler reported success without returning the
 // requested component.
 func paramFromComponent(c st2138.Component) (st2138.Param, StatusResult) {
-	pc, ok := c.(st2138.ParamComponent)
-	if !ok || pc.Param.Proto == nil {
-		return st2138.Param{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned invalid param")
+	switch pc := c.(type) {
+	case st2138.ParamComponent:
+		if pc.Param.Proto != nil {
+			return pc.Param, StatusWithCode(StatusCodeOk, "")
+		}
+	case *st2138.ParamComponent:
+		if pc != nil && pc.Param.Proto != nil {
+			return pc.Param, StatusWithCode(StatusCodeOk, "")
+		}
 	}
-	return pc.Param, StatusWithCode(StatusCodeOk, "")
+	return st2138.Param{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned invalid param")
 }
 
 func (s *server) InvokeGetComponentHandler(transportContext TransportContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {

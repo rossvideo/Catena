@@ -1348,7 +1348,7 @@ func TestServer_InvokeGetValueHandler(t *testing.T) {
 			if err != nil {
 				t.Fatalf("expected no error for builder with valid value, got %v", err)
 			}
-			return Reply(st2138.ParamComponent{Oid: req.Fqoid, Param: p})
+			return &st2138.ParamComponent{Oid: req.Fqoid, Param: p}, StatusWithCode(StatusCodeOk, "")
 		}
 
 		actual, status := srv.InvokeGetValueHandler(validTestTransportContext(nil), GetValueRequest{Slot: 7, Fqoid: "test/param"})
