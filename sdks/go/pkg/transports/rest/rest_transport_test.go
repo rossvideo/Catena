@@ -1411,7 +1411,7 @@ func TestTransport_ExecuteCommand(t *testing.T) {
 		rec := httptest.NewRecorder()
 		transport.mux.ServeHTTP(rec, req)
 		assertStatus(t, rec, http.StatusBadRequest)
-		const expectedErrorMessage = "failed to read command payload: simulated read error"
+		expectedErrorMessage := errReadBody.Error() + ": " + errSimulatedRead.Error()
 		if errorMsg := assertHasError(t, rec); errorMsg != expectedErrorMessage {
 			t.Errorf("expected error %q, got %q", expectedErrorMessage, errorMsg)
 		}
@@ -1886,6 +1886,126 @@ func TestWriteHTTPResult_Error(t *testing.T) {
 	if errMsg != "test error message" {
 		t.Errorf("expected error message 'test error message', got %s", errMsg)
 	}
+}
+
+func TestWriteError(t *testing.T) {
+	const unknown = "unexpected failure"
+
+	t.Run("default", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := httptest.NewRecorder()
+		transport.writeError(rec, errors.New(unknown))
+
+		assertStatus(t, rec, http.StatusInternalServerError)
+		assertContentType(t, rec, "application/json")
+		expected := http.StatusText(http.StatusInternalServerError)
+		if got := assertHasError(t, rec); got != expected {
+			t.Errorf("expected error %q, got %q", expected, got)
+		}
+	})
+
+	t.Run("dev mode", func(t *testing.T) {
+		transport, _ := makeTestTransport(t)
+		rec := httptest.NewRecorder()
+		transport.writeError(rec, errors.New(unknown))
+
+		assertStatus(t, rec, http.StatusInternalServerError)
+		assertContentType(t, rec, "application/json")
+		if got := assertHasError(t, rec); got != unknown {
+			t.Errorf("expected error %q, got %q", unknown, got)
+		}
+	})
+
+	t.Run("too large", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := httptest.NewRecorder()
+
+		// MaxBytesError is checked before statusError, so wrapping it in errReadBody must stay 413.
+		err := fmt.Errorf("%w: %w", errReadBody, &http.MaxBytesError{Limit: 1})
+		transport.writeError(rec, err)
+
+		assertStatus(t, rec, http.StatusRequestEntityTooLarge)
+		assertContentType(t, rec, "application/json")
+		expected := http.StatusText(http.StatusRequestEntityTooLarge)
+		if got := assertHasError(t, rec); got != expected {
+			t.Errorf("expected error %q, got %q", expected, got)
+		}
+	})
+
+	t.Run("status", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			err    error
+			status int
+		}{
+			{"missing content type", errMissingContentType, http.StatusBadRequest},
+			{"invalid content type", errInvalidContentType, http.StatusBadRequest},
+			{"unsupported media type", errUnsupportedMediaType, http.StatusUnsupportedMediaType},
+			{"read body", errReadBody, http.StatusBadRequest},
+			{"malformed body", errMalformedBody, http.StatusBadRequest},
+			{"invalid value", errInvalidValue, http.StatusBadRequest},
+			{"method not allowed", errMethodNotAllowed, http.StatusMethodNotAllowed},
+		}
+		for _, tc := range cases {
+			for _, wrapped := range []bool{false, true} {
+				for _, dev := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/wrapped=%t/dev=%t", tc.name, wrapped, dev), func(t *testing.T) {
+						transport, runtime := makeTestTransport(t)
+						runtime.Dev = dev
+						err := tc.err
+						if wrapped {
+							err = fmt.Errorf("detail: %w", err)
+						}
+						rec := httptest.NewRecorder()
+						transport.writeError(rec, err)
+
+						assertStatus(t, rec, tc.status)
+						assertContentType(t, rec, "application/json")
+						expected := http.StatusText(tc.status)
+						if dev {
+							expected = err.Error()
+						}
+						if got := assertHasError(t, rec); got != expected {
+							t.Errorf("expected error %q, got %q", expected, got)
+						}
+					})
+				}
+			}
+		}
+	})
+}
+
+func TestWriteHTTPMethodNotAllowed(t *testing.T) {
+	const detail = "only PUT allowed"
+
+	t.Run("dev mode keeps the per-call message", func(t *testing.T) {
+		transport, _ := makeTestTransport(t)
+		rec := httptest.NewRecorder()
+		transport.writeHTTPMethodNotAllowed(rec, detail)
+
+		assertStatus(t, rec, http.StatusMethodNotAllowed)
+		assertContentType(t, rec, "application/json")
+		expected := errMethodNotAllowed.Error() + ": " + detail
+		if errorMsg := assertHasError(t, rec); errorMsg != expected {
+			t.Errorf("expected error %q, got %q", expected, errorMsg)
+		}
+	})
+
+	t.Run("non-dev mode uses the status text", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := httptest.NewRecorder()
+		transport.writeHTTPMethodNotAllowed(rec, detail)
+
+		assertStatus(t, rec, http.StatusMethodNotAllowed)
+		assertContentType(t, rec, "application/json")
+		expected := http.StatusText(http.StatusMethodNotAllowed)
+		if errorMsg := assertHasError(t, rec); errorMsg != expected {
+			t.Errorf("expected error %q, got %q", expected, errorMsg)
+		}
+	})
 }
 
 func TestWriteHTTPStatusResult(t *testing.T) {
@@ -2460,6 +2580,74 @@ func TestWriteAssetResult_WriteError(t *testing.T) {
 	NewTransport(config.RestOptions{}).writeAssetResult(w, asset, http.StatusOK)
 
 	assertStatus(t, rec, http.StatusOK)
+}
+
+func TestWriteDeviceResult_MarshalError(t *testing.T) {
+	device, err := st2138.NewDevice(0).WithParam("label", st2138.NewParamString("\xff")).Build()
+	if err != nil {
+		t.Fatalf("build device: %v", err)
+	}
+
+	t.Run("dev mode shows the marshal cause", func(t *testing.T) {
+		transport, _ := makeTestTransport(t)
+		rec := httptest.NewRecorder()
+		transport.writeDeviceResult(rec, device, http.StatusOK)
+
+		assertStatus(t, rec, http.StatusInternalServerError)
+		assertContentType(t, rec, "application/json")
+		const prefix = "failed to marshal device response:"
+		if got := assertHasError(t, rec); !strings.HasPrefix(got, prefix) {
+			t.Errorf("expected error prefix %q, got %q", prefix, got)
+		}
+	})
+
+	t.Run("non-dev mode uses the status text", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := httptest.NewRecorder()
+		transport.writeDeviceResult(rec, device, http.StatusOK)
+
+		assertStatus(t, rec, http.StatusInternalServerError)
+		assertContentType(t, rec, "application/json")
+		expected := http.StatusText(http.StatusInternalServerError)
+		if got := assertHasError(t, rec); got != expected {
+			t.Errorf("expected error %q, got %q", expected, got)
+		}
+	})
+}
+
+func TestWriteAssetResult_MarshalError(t *testing.T) {
+	asset := st2138.Asset{Proto: &protos.ExternalObjectPayload{
+		Payload: &protos.DataPayload{Metadata: map[string]string{"name": "\xff"}},
+	}}
+
+	t.Run("dev mode shows the marshal cause", func(t *testing.T) {
+		transport, _ := makeTestTransport(t)
+		rec := httptest.NewRecorder()
+		transport.writeAssetResult(rec, asset, http.StatusOK)
+
+		assertStatus(t, rec, http.StatusInternalServerError)
+		assertContentType(t, rec, "application/json")
+		const prefix = "failed to marshal asset response:"
+		if got := assertHasError(t, rec); !strings.HasPrefix(got, prefix) {
+			t.Errorf("expected error prefix %q, got %q", prefix, got)
+		}
+		assertBodyNotContains(t, rec, "Asset payload is missing")
+	})
+
+	t.Run("non-dev mode uses the status text", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := httptest.NewRecorder()
+		transport.writeAssetResult(rec, asset, http.StatusOK)
+
+		assertStatus(t, rec, http.StatusInternalServerError)
+		assertContentType(t, rec, "application/json")
+		expected := http.StatusText(http.StatusInternalServerError)
+		if got := assertHasError(t, rec); got != expected {
+			t.Errorf("expected error %q, got %q", expected, got)
+		}
+	})
 }
 
 func TestWriteHTTPResult_WithError_NonDev(t *testing.T) {
@@ -3298,16 +3486,50 @@ func TestTransport_LanguagePackDeleteError(t *testing.T) {
 	}
 }
 
-func TestTransport_LanguagePackInvalidJSON(t *testing.T) {
-	transport, _ := makeTestTransport(t)
+func TestTransport_LanguagePackBodyReadError(t *testing.T) {
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		t.Run(method, func(t *testing.T) {
+			transport, _ := makeTestTransport(t)
+			req := httptest.NewRequest(method, "/st2138-api/v1/0/language-pack/fr", errReader{})
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			transport.createHttpHandler().ServeHTTP(rec, req)
 
-	rec := makeRequest(t, transport, http.MethodPost, "/st2138-api/v1/0/language-pack/fr", `{invalid json}`)
-
-	assertStatus(t, rec, http.StatusBadRequest)
-	const expectedErrorMessage = "invalid language pack request body"
-	if errorMsg := assertHasError(t, rec); errorMsg != expectedErrorMessage {
-		t.Errorf("expected error %q, got %q", expectedErrorMessage, errorMsg)
+			assertStatus(t, rec, http.StatusBadRequest)
+			expected := errReadBody.Error() + ": " + errSimulatedRead.Error()
+			if errorMsg := assertHasError(t, rec); errorMsg != expected {
+				t.Errorf("expected error %q, got %q", expected, errorMsg)
+			}
+		})
 	}
+}
+
+func TestTransport_LanguagePackInvalidJSON(t *testing.T) {
+	const path = "/st2138-api/v1/0/language-pack/fr"
+	const body = `{invalid json}`
+
+	t.Run("dev mode shows unmarshal detail", func(t *testing.T) {
+		transport, _ := makeTestTransport(t)
+		rec := makeRequest(t, transport, http.MethodPost, path, body)
+
+		assertStatus(t, rec, http.StatusBadRequest)
+		prefix := errMalformedBody.Error() + ":"
+		if errorMsg := assertHasError(t, rec); !strings.HasPrefix(errorMsg, prefix) {
+			t.Errorf("expected error prefix %q, got %q", prefix, errorMsg)
+		}
+	})
+
+	t.Run("non-dev mode hides detail", func(t *testing.T) {
+		transport, runtime := makeTestTransport(t)
+		runtime.Dev = false
+		rec := makeRequest(t, transport, http.MethodPost, path, body)
+
+		assertStatus(t, rec, http.StatusBadRequest)
+		expected := http.StatusText(http.StatusBadRequest)
+		if errorMsg := assertHasError(t, rec); errorMsg != expected {
+			t.Errorf("expected error %q, got %q", expected, errorMsg)
+		}
+	})
 }
 
 func TestTransport_LanguagePackMissingLanguage(t *testing.T) {

@@ -229,9 +229,9 @@ func WriteProtoJSON(w http.ResponseWriter, msg proto.Message, statusCode int) er
 	return writeErr
 }
 
-// statusError is an unexported sentinel for a request-parse failure. status is
-// the HTTP code writeError maps the sentinel to. Wrap it with %w when the
-// failure has extra detail so errors.Is still matches the sentinel.
+// statusError is an unexported sentinel carrying the HTTP status writeError
+// should return. Wrap it with %w when the failure has extra detail so errors.Is
+// still matches the sentinel.
 type statusError struct {
 	status int
 	msg    string
@@ -246,6 +246,7 @@ var (
 	errReadBody             = &statusError{status: http.StatusBadRequest, msg: "failed to read request body"}
 	errMalformedBody        = &statusError{status: http.StatusBadRequest, msg: "failed to unmarshal request body"}
 	errInvalidValue         = &statusError{status: http.StatusBadRequest, msg: "invalid value"}
+	errMethodNotAllowed     = &statusError{status: http.StatusMethodNotAllowed, msg: "method not allowed"}
 )
 
 // validateJSONContentType checks that contentType is application/json. A
@@ -281,16 +282,8 @@ func readRequestBody(r *http.Request) ([]byte, error) {
 func ReadAssetRequestJSON(r *http.Request) (*protos.ExternalObjectPayload, error) {
 	defer r.Body.Close()
 
-	contentType := r.Header.Get("Content-Type")
-	if contentType == "" {
-		return nil, fmt.Errorf("missing Content-Type header")
-	}
-	mediaType, _, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		return nil, fmt.Errorf("invalid content type: %s", contentType)
-	}
-	if mediaType != "application/json" {
-		return nil, fmt.Errorf("unsupported content type: %s, expected application/json", mediaType)
+	if err := validateJSONContentType(r.Header.Get("Content-Type")); err != nil {
+		return nil, err
 	}
 
 	data, err := readRequestBody(r)
@@ -302,7 +295,7 @@ func ReadAssetRequestJSON(r *http.Request) (*protos.ExternalObjectPayload, error
 	if err := (protojson.UnmarshalOptions{
 		DiscardUnknown: true,
 	}).Unmarshal(data, payload); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal request body: %w", err)
+		return nil, fmt.Errorf("%w: %w", errMalformedBody, err)
 	}
 	return payload, nil
 }

@@ -46,7 +46,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -286,12 +285,15 @@ func isAssetWriteEndpoint(r *http.Request) bool {
 	return len(parts) >= 4 && parts[0] == "st2138-api" && parts[1] == "v1" && parts[3] == "asset"
 }
 
-// writeError maps a request-parsing error onto one HTTP response.
-// *http.MaxBytesError is 413. A statusError sentinel uses the code it carries.
-// Anything else is 400. Dev mode writes err.Error(); otherwise the body is
-// the standard status text.
+// writeError is the REST transport's general error writer. *http.MaxBytesError
+// is 413. A *statusError uses the status it carries. Anything else is 500.
+// Dev mode writes err.Error(); otherwise the body is the standard status text.
+//
+// Do not wrap one statusError inside another. errors.AsType returns the first
+// match, so the outer status would win. *http.MaxBytesError is matched first,
+// so a max-body failure wrapped in errReadBody stays 413.
 func (t *Transport) writeError(w http.ResponseWriter, err error) {
-	status := http.StatusBadRequest
+	status := http.StatusInternalServerError
 
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		status = http.StatusRequestEntityTooLarge
@@ -304,21 +306,18 @@ func (t *Transport) writeError(w http.ResponseWriter, err error) {
 		msg = err.Error()
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
-// writeHTTPMethodNotAllowed writes HTTP 405 with a JSON error body. Method
-// enforcement is a transport-only concern, so it bypasses StatusCode entirely.
-// 405 is not in ST 2138-12, but is emitted here for HTTP correctness when a
-// route is reached with the wrong method.
+// writeHTTPMethodNotAllowed writes HTTP 405 by passing a wrapped
+// errMethodNotAllowed to writeError. Method enforcement is a transport-only
+// concern, so it bypasses StatusCode entirely. 405 is not in ST 2138-12, but
+// is emitted here for HTTP correctness when a route is reached with the wrong
+// method. msg stays in the error chain, so dev mode still shows it.
 func (t *Transport) writeHTTPMethodNotAllowed(w http.ResponseWriter, msg string) {
-	w.WriteHeader(http.StatusMethodNotAllowed)
-	if t.isDevMode() {
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
-	} else {
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": http.StatusText(http.StatusMethodNotAllowed)})
-	}
+	t.writeError(w, fmt.Errorf("%w: %s", errMethodNotAllowed, msg))
 }
 
 // writeHTTPStatusResultNoBody writes a StatusResult to the HTTP response,
@@ -363,7 +362,6 @@ func (t *Transport) writeValueResult(w http.ResponseWriter, value st2138.Value, 
 
 	if err := WriteProtoJSON(w, protoValue, httpStatus); err != nil {
 		t.log.Error("failed to write value response", "error", err)
-		w.WriteHeader(http.StatusInternalServerError)
 	}
 }
 
@@ -377,9 +375,7 @@ func (t *Transport) writeDeviceResult(w http.ResponseWriter, device st2138.Devic
 	b, err := MarshalDeviceJSON(device.Proto)
 	if err != nil {
 		t.log.Error("failed to marshal device response", "error", err)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": "failed to marshal device response"})
+		t.writeError(w, fmt.Errorf("failed to marshal device response: %w", err))
 		return
 	}
 
@@ -394,15 +390,14 @@ func (t *Transport) writeDeviceResult(w http.ResponseWriter, device st2138.Devic
 func (t *Transport) writeAssetResult(w http.ResponseWriter, asset st2138.Asset, httpStatus int) {
 	protoAsset := asset.Proto
 	if protoAsset == nil {
-		w.WriteHeader(http.StatusInternalServerError)
+		t.writeError(w, errors.New("asset payload is nil"))
 		return
 	}
 
 	jsonData, err := MarshalAssetJSON(protoAsset)
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": "Asset payload is missing"})
+		t.log.Error("failed to marshal asset response", "error", err)
+		t.writeError(w, fmt.Errorf("failed to marshal asset response: %w", err))
 		return
 	}
 
@@ -1040,19 +1035,18 @@ func (t *Transport) handleLanguagePackEndpoint(w http.ResponseWriter, r *http.Re
 		}
 		if err := WriteProtoJSON(w, component, http.StatusOK); err != nil {
 			t.log.Error("failed to write language pack response", "error", err)
-			w.WriteHeader(http.StatusInternalServerError)
 		}
 
 	case http.MethodPost, http.MethodPut:
-		body, err := io.ReadAll(r.Body)
+		body, err := readRequestBody(r)
 		if err != nil {
-			t.writeError(w, fmt.Errorf("failed to read request body: %w", err))
+			t.writeError(w, err)
 			return
 		}
 
 		pack := &protos.LanguagePack{}
 		if err := protojson.Unmarshal(body, pack); err != nil {
-			t.writeHTTPStatusResult(w, catena.StatusWithCode(catena.StatusCodeInvalidArgument, "invalid language pack request body"))
+			t.writeError(w, fmt.Errorf("%w: %w", errMalformedBody, err))
 			return
 		}
 
@@ -1132,11 +1126,11 @@ func (t *Transport) handleCommandEndpoint(w http.ResponseWriter, r *http.Request
 	// and validated. We read the body directly rather than trusting
 	// Content-Length, which the server reports as -1 for chunked requests.
 	var payload any
-	body, err := io.ReadAll(r.Body)
+	body, err := readRequestBody(r)
 	r.Body.Close()
 	if err != nil {
 		t.log.Error("failed to read command payload", "error", err)
-		t.writeError(w, fmt.Errorf("failed to read command payload: %w", err))
+		t.writeError(w, err)
 		return
 	}
 	if len(body) > 0 {
