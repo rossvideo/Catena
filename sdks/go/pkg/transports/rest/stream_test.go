@@ -175,8 +175,8 @@ func TestDeviceAggregateStream_NestedParamOrderIndependent(t *testing.T) {
 				}
 				parent.Proto.Type = protos.ParamType_STRUCT
 				return []st2138.DeviceComponent{
-					st2138.ComponentParam("monitor/eq", &num),
-					st2138.ComponentParam("monitor", &parent),
+					st2138.DeviceComponentOf(st2138.ParamComponent{Oid: "monitor/eq", Param: num}),
+					st2138.DeviceComponentOf(st2138.ParamComponent{Oid: "monitor", Param: parent}),
 				}
 			},
 		},
@@ -193,8 +193,8 @@ func TestDeviceAggregateStream_NestedParamOrderIndependent(t *testing.T) {
 				}
 				parent.Proto.Type = protos.ParamType_STRUCT
 				return []st2138.DeviceComponent{
-					st2138.ComponentParam("monitor", &parent),
-					st2138.ComponentParam("monitor/eq", &num),
+					st2138.DeviceComponentOf(st2138.ParamComponent{Oid: "monitor", Param: parent}),
+					st2138.DeviceComponentOf(st2138.ParamComponent{Oid: "monitor/eq", Param: num}),
 				}
 			},
 		},
@@ -247,8 +247,8 @@ func TestDeviceAggregateStream_NestedCommandOrderIndependent(t *testing.T) {
 
 	stream := &deviceAggregateStream{}
 	for _, chunk := range []st2138.DeviceComponent{
-		st2138.ComponentCommand("group/action", &child),
-		st2138.ComponentCommand("group", &parent),
+		st2138.DeviceComponentOf(st2138.CommandComponent{Oid: "group/action", Command: child}),
+		st2138.DeviceComponentOf(st2138.CommandComponent{Oid: "group", Command: parent}),
 	} {
 		if err := stream.Send(chunk); err != nil {
 			t.Fatalf("Send returned error: %v", err)
@@ -285,13 +285,13 @@ func TestDeviceAggregateStream_IgnoresChunksWithNothingToMerge(t *testing.T) {
 	}
 	chunks := []st2138.DeviceComponent{
 		{}, // no proto at all
-		st2138.ComponentDevice(nil),
-		st2138.ComponentParam("brightness", nil),
-		st2138.ComponentConstraint("range", nil),
-		st2138.ComponentMenu("status/main", nil),
+		st2138.DeviceComponentOfDevice(st2138.Device{}),
+		st2138.DeviceComponentOf(st2138.ParamComponent{Oid: "brightness"}),
+		st2138.DeviceComponentOf(st2138.ConstraintComponent{Oid: "range"}),
+		st2138.DeviceComponentOf(st2138.MenuComponent{Oid: "status/main"}),
 		// A menu oid must be "menu-group-name/menu-name".
-		st2138.ComponentMenu("groupless", &menu),
-		st2138.ComponentCommand("reset", nil),
+		st2138.DeviceComponentOf(st2138.MenuComponent{Oid: "groupless", Menu: menu}),
+		st2138.DeviceComponentOf(st2138.CommandComponent{Oid: "reset"}),
 		// ComponentLanguagePack always builds a pack, so the empty-pack chunk is
 		// assembled by hand.
 		{Proto: &protos.DeviceComponent{
@@ -326,8 +326,8 @@ func TestDeviceAggregateStream_MergesSecondDeviceChunk(t *testing.T) {
 		t.Fatalf("NewDevice(1).WithMultiSetEnabled(true).WithParam('brightness', NewParamInt32(50)).Build() failed: %v", err)
 	}
 	for _, chunk := range []st2138.DeviceComponent{
-		st2138.ComponentDevice(&device1),
-		st2138.ComponentDevice(&device2),
+		st2138.DeviceComponentOfDevice(device1),
+		st2138.DeviceComponentOfDevice(device2),
 	} {
 		if err := stream.Send(chunk); err != nil {
 			t.Fatalf("Send returned error: %v", err)

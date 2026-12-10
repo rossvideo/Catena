@@ -167,12 +167,13 @@ type Server interface {
 	// pasted directly into application code in another package.
 
 	// RegisterGetDeviceHandler registers the GetDevice handler for a slot. The
-	// handler streams device components through stream.Send, stops on a Send
-	// error, and returns a terminal status; see [DeviceHandler].
+	// handler sends the device through stream.SendDevice, then any components
+	// through stream.Send, stops on a send error, and returns a terminal
+	// status; see [DeviceHandler].
 	//
 	// Handler signature:
 	//
-	//	func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.Stream[st2138.DeviceComponent]) catena.StatusResult
+	//	func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.DeviceStream) catena.StatusResult
 	RegisterGetDeviceHandler(slot uint16, handler DeviceHandler)
 
 	// RegisterGetValueHandler registers the GetValue handler for a slot.
@@ -198,7 +199,7 @@ type Server interface {
 	//
 	// Handler signature:
 	//
-	//	func(ctx catena.HandlerContext, req catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult)
+	//	func(ctx catena.HandlerContext, req catena.GetComponentRequest) (st2138.Component, catena.StatusResult)
 	RegisterGetComponentHandler(slot uint16, handler GetComponentHandler)
 
 	// RegisterSetValueHandler registers the SetValue handler for a slot. The
@@ -973,7 +974,12 @@ func (s *server) InvokeGetDeviceHandler(transportContext TransportContext, req G
 					hasMon:  ctx.HasReadScope(st2138.ScopeMon),
 				}
 			}
-			return struct{}{}, handler(ctx, req, out)
+			ds := &deviceStream{inner: out}
+			res := handler(ctx, req, ds)
+			if res.IsOk() && !ds.deviceSent {
+				return struct{}{}, StatusWithCode(StatusCodeInternal, "GetDevice handler returned Ok without sending a device")
+			}
+			return struct{}{}, res
 		})
 	return res
 }
@@ -1034,32 +1040,39 @@ func (s *server) InvokeGetValueHandler(transportContext TransportContext, req Ge
 		})
 }
 
-// paramFromComponent extracts the Param from a kind-PARAM ComponentResponse.
-// A response that is not a param, or whose param proto is nil, is Internal:
-// the handler reported success without returning the requested component.
-func paramFromComponent(resp st2138.ComponentResponse) (st2138.Param, StatusResult) {
-	param := resp.Proto.GetParam().GetParam()
-	if param == nil {
-		return st2138.Param{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned nil param")
+// paramFromComponent extracts the Param from a kind-PARAM component. A nil
+// component, one that is not a ParamComponent, or one whose param proto is
+// nil is Internal: the handler reported success without returning the
+// requested component.
+func paramFromComponent(c st2138.Component) (st2138.Param, StatusResult) {
+	switch pc := c.(type) {
+	case st2138.ParamComponent:
+		if pc.Param.Proto != nil {
+			return pc.Param, StatusWithCode(StatusCodeOk, "")
+		}
+	case *st2138.ParamComponent:
+		if pc != nil && pc.Param.Proto != nil {
+			return pc.Param, StatusWithCode(StatusCodeOk, "")
+		}
 	}
-	return st2138.Param{Proto: param}, StatusWithCode(StatusCodeOk, "")
+	return st2138.Param{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned invalid param")
 }
 
 func (s *server) InvokeGetComponentHandler(transportContext TransportContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
-	return withGate(s, transportContext, EndpointGetComponent, false,
-		func(ctx HandlerContext) (st2138.ComponentResponse, StatusResult) {
+	component, res := withGate(s, transportContext, EndpointGetComponent, false,
+		func(ctx HandlerContext) (st2138.Component, StatusResult) {
 			// Argument validation runs after the auth gate so an unauthorized
 			// caller only ever sees a security error, never a validation hint.
 			if !req.Kind.IsValid() {
-				return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInvalidArgument, "invalid component kind")
+				return nil, StatusWithCode(StatusCodeInvalidArgument, "invalid component kind")
 			}
 			if req.Kind == st2138.ComponentKindLanguagePack {
 				if result := ValidateLanguageCode(req.Fqoid); result.IsError() {
-					return st2138.ComponentResponse{}, result
+					return nil, result
 				}
 			} else {
 				if result := ValidateFqoid(req.Fqoid); result.IsError() {
-					return st2138.ComponentResponse{}, result
+					return nil, result
 				}
 			}
 
@@ -1074,7 +1087,7 @@ func (s *server) InvokeGetComponentHandler(transportContext TransportContext, re
 			if req.Kind == st2138.ComponentKindParam && isProductOid(req.Fqoid) {
 				if product, has := s.productForSlot(req.Slot); has {
 					if scopeRes := ctx.RequireReadScope(st2138.ScopeMon); scopeRes.IsError() {
-						return st2138.ComponentResponse{}, scopeRes
+						return nil, scopeRes
 					}
 					return productParamForOid(product, req.Fqoid)
 				}
@@ -1086,10 +1099,21 @@ func (s *server) InvokeGetComponentHandler(transportContext TransportContext, re
 
 			if !ok {
 				s.serverLogger.Warn("no handler registered for slot", "endpoint", EndpointGetComponent, "slot", req.Slot)
-				return st2138.ComponentResponse{}, StatusWithCode(StatusCodeNotFound, "component "+req.Fqoid+" not found at slot "+strconv.Itoa(int(req.Slot)))
+				return nil, StatusWithCode(StatusCodeNotFound, "component "+req.Fqoid+" not found at slot "+strconv.Itoa(int(req.Slot)))
 			}
 			return handler(ctx, req)
 		})
+	if res.IsError() {
+		return st2138.ComponentResponse{}, res
+	}
+	cr := st2138.ComponentResponseOf(component)
+	if cr.Proto == nil {
+		return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned invalid component")
+	}
+	if component.Kind() != req.Kind {
+		return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "GetComponent handler returned a "+component.Kind().String()+" component for a "+req.Kind.String()+" request")
+	}
+	return cr, res
 }
 
 // InvokeSetValueHandler applies one or more parameter values for a slot. The

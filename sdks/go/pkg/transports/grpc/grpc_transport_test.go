@@ -302,7 +302,7 @@ func TestTransport_PropagatesTransportContext(t *testing.T) {
 					if err != nil {
 						t.Fatalf("expected no error for builder with valid value, got %v", err)
 					}
-					return []st2138.DeviceComponent{st2138.ComponentDevice(&device)}, catena.StatusWithCode(catena.StatusCodeOk, "")
+					return []st2138.DeviceComponent{st2138.DeviceComponentOfDevice(device)}, catena.StatusWithCode(catena.StatusCodeOk, "")
 				}
 			},
 			run: func(t *testing.T, client rpc.CatenaServiceClient, ctx context.Context, cancel context.CancelFunc) {
@@ -434,7 +434,7 @@ func TestTransport_DeviceRequest_Success(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
-		return []st2138.DeviceComponent{st2138.ComponentDevice(&device)}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		return []st2138.DeviceComponent{st2138.DeviceComponentOfDevice(device)}, catena.StatusWithCode(catena.StatusCodeOk, "")
 	}
 
 	client, cleanup := setupGRPCClient(t, ctx, lis)
@@ -479,9 +479,9 @@ func TestTransport_DeviceRequest_MultipleChunks(t *testing.T) {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
 		return []st2138.DeviceComponent{
-			st2138.ComponentDevice(&device),
-			st2138.ComponentParam("brightness", &brightness),
-			st2138.ComponentCommand("reset", &reset),
+			st2138.DeviceComponentOfDevice(device),
+			st2138.DeviceComponentOf(st2138.ParamComponent{Oid: "brightness", Param: brightness}),
+			st2138.DeviceComponentOf(st2138.CommandComponent{Oid: "reset", Command: reset}),
 		}, catena.StatusWithCode(catena.StatusCodeOk, "")
 	}
 
@@ -769,7 +769,7 @@ func TestTransport_GetParam_Success(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
-		return st2138.ComponentResponseParam(req.Fqoid, &param), catena.StatusWithCode(catena.StatusCodeOk, "")
+		return st2138.ComponentResponseOf(st2138.ParamComponent{Oid: req.Fqoid, Param: param}), catena.StatusWithCode(catena.StatusCodeOk, "")
 	}
 
 	client, cleanup := setupGRPCClient(t, ctx, lis)
@@ -874,7 +874,7 @@ func TestTransport_GetComponent_Kinds(t *testing.T) {
 	}{
 		{
 			kind: protos.GetComponentPayload_PARAM, oid: "brightness",
-			respond: st2138.ComponentResponseParam("brightness", &param),
+			respond: st2138.ComponentResponseOf(st2138.ParamComponent{Oid: "brightness", Param: param}),
 			check: func(t *testing.T, resp *protos.ComponentResponse) {
 				if resp.GetParam().GetOid() != "brightness" || resp.GetParam().GetParam().GetValue().GetInt32Value() != 42 {
 					t.Errorf("param response = %+v", resp.GetParam())
@@ -883,7 +883,7 @@ func TestTransport_GetComponent_Kinds(t *testing.T) {
 		},
 		{
 			kind: protos.GetComponentPayload_CONSTRAINT, oid: "range",
-			respond: st2138.ComponentResponseConstraint("range", &constraint),
+			respond: st2138.ComponentResponseOf(st2138.ConstraintComponent{Oid: "range", Constraint: constraint}),
 			check: func(t *testing.T, resp *protos.ComponentResponse) {
 				if resp.GetSharedConstraint().GetOid() != "range" || resp.GetSharedConstraint().GetConstraint() == nil {
 					t.Errorf("constraint response = %+v", resp.GetSharedConstraint())
@@ -892,7 +892,7 @@ func TestTransport_GetComponent_Kinds(t *testing.T) {
 		},
 		{
 			kind: protos.GetComponentPayload_MENU, oid: "status/main",
-			respond: st2138.ComponentResponseMenu("status/main", &menu),
+			respond: st2138.ComponentResponseOf(st2138.MenuComponent{Oid: "status/main", Menu: menu}),
 			check: func(t *testing.T, resp *protos.ComponentResponse) {
 				if resp.GetMenu().GetOid() != "status/main" || resp.GetMenu().GetMenu() == nil {
 					t.Errorf("menu response = %+v", resp.GetMenu())
@@ -901,7 +901,7 @@ func TestTransport_GetComponent_Kinds(t *testing.T) {
 		},
 		{
 			kind: protos.GetComponentPayload_COMMAND, oid: "reset",
-			respond: st2138.ComponentResponseCommand("reset", &command),
+			respond: st2138.ComponentResponseOf(st2138.CommandComponent{Oid: "reset", Command: command}),
 			check: func(t *testing.T, resp *protos.ComponentResponse) {
 				if resp.GetCommand().GetOid() != "reset" || resp.GetCommand().GetCommand() == nil {
 					t.Errorf("command response = %+v", resp.GetCommand())
@@ -910,7 +910,7 @@ func TestTransport_GetComponent_Kinds(t *testing.T) {
 		},
 		{
 			kind: protos.GetComponentPayload_LANGUAGE_PACK, oid: "es",
-			respond: st2138.ComponentResponseLanguagePack("es", "Spanish", map[string]string{"greeting": "Hola"}),
+			respond: st2138.ComponentResponseOf(st2138.LanguagePackComponent{Language: "es", Pack: &protos.LanguagePack{Name: "Spanish", Words: map[string]string{"greeting": "Hola"}}}),
 			check: func(t *testing.T, resp *protos.ComponentResponse) {
 				pack := resp.GetLanguagePack()
 				if pack.GetLanguage() != "es" || pack.GetLanguagePack().GetWords()["greeting"] != "Hola" {
@@ -952,9 +952,9 @@ func TestTransport_GetComponent_InvalidKind(t *testing.T) {
 		t.Fatalf("NewServer() failed: %v", err)
 	}
 	transport.runtime = srv.(catena.ServerRuntime)
-	srv.RegisterGetComponentHandler(0, func(catena.HandlerContext, catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult) {
+	srv.RegisterGetComponentHandler(0, func(catena.HandlerContext, catena.GetComponentRequest) (st2138.Component, catena.StatusResult) {
 		t.Error("handler must not run")
-		return st2138.ComponentResponse{}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		return nil, catena.StatusWithCode(catena.StatusCodeOk, "")
 	})
 
 	client, cleanup := setupGRPCClient(t, ctx, lis)
@@ -2691,7 +2691,7 @@ func TestTransport_Start_EndpointsReachable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
-		return []st2138.DeviceComponent{st2138.ComponentDevice(&device)}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		return []st2138.DeviceComponent{st2138.DeviceComponentOfDevice(device)}, catena.StatusWithCode(catena.StatusCodeOk, "")
 	}
 
 	// Start server in background. Port 0 makes net.Listen pick an available
