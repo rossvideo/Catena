@@ -1,5 +1,7 @@
 //go:build integration
 
+// Editor support needs go.buildTags "integration", set in .devcontainer/go/devcontainer.json.
+
 /*
  * Copyright 2026 Ross Video Ltd
  *
