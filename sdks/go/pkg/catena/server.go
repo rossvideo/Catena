@@ -611,7 +611,8 @@ func (s *server) Logger() *slog.Logger {
 }
 
 // parseToken validates the bearer access token and fills in handlerContext's
-// Token, token expiry, and read/write scopes. handlerContext is left unchanged on error.
+// Token, token expiry, connection identity, and read/write scopes. handlerContext
+// is left unchanged on error.
 func (s *server) parseToken(handlerContext *HandlerContext, accessToken string) StatusResult {
 	accessToken = strings.TrimSpace(accessToken)
 	if strings.HasPrefix(strings.ToLower(accessToken), "bearer ") {
@@ -630,8 +631,15 @@ func (s *server) parseToken(handlerContext *HandlerContext, accessToken string) 
 		return StatusWithCode(StatusCodeUnauthenticated, "invalid access token")
 	}
 
+	identity, err := deriveConnectionIdentity(token)
+	if err != nil {
+		s.serverLogger.Warn("Failed to derive connection identity", "error", err)
+		return StatusWithCode(StatusCodeUnauthenticated, "invalid access token")
+	}
+
 	handlerContext.Token = token
 	handlerContext.tokenExpiry = expiry
+	handlerContext.identity = identity
 	handlerContext.readScopes, handlerContext.writeScopes = extractTokenScopes(token)
 	return StatusOk()
 }
@@ -1367,16 +1375,6 @@ func (s *server) RegisterTransportConnection(transport Transport, transportConte
 		return nil, res
 	}
 
-	if s.authzEnabled {
-		identity, err := deriveConnectionIdentity(handlerContext.Token)
-		if err != nil {
-			s.serverLogger.Error("invalid access token, failed to derive connection identity", "error", err)
-			handlerContext.release()
-			return nil, StatusWithCode(StatusCodeUnauthenticated, "invalid access token, failed to derive connection identity")
-		}
-		handlerContext.identity = identity
-	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -1417,12 +1415,7 @@ func (s *server) RefreshToken(transportContext TransportContext, reason string) 
 	}
 	defer handlerContext.release()
 
-	identity, err := deriveConnectionIdentity(handlerContext.Token)
-	if err != nil {
-		s.serverLogger.Warn("Failed to derive connection identity", "error", err)
-		return st2138.ConnectionStatus{}, StatusWithCode(StatusCodeUnauthenticated, "invalid access token")
-	}
-
+	identity := handlerContext.identity
 	matched := s.connectionQueue.refreshConnections(identity, handlerContext.tokenExpiry, handlerContext)
 
 	handlerContext.Logger().Debug("Token refresh processed", "reason", reason, "identityKind", identity.kind(), "matched", matched)

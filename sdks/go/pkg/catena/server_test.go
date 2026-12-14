@@ -108,6 +108,8 @@ func assertAllEndpointsCovered(t *testing.T, covered []EndpointType, excluded ..
 func makeTestJwtToken(t *testing.T, scopes []string) string {
 	t.Helper()
 	token := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
+		"sub":   "test-user",
+		"azp":   "test-client",
 		"scope": strings.Join(scopes, " "),
 	})
 	signedToken, err := token.SignedString(jwt.UnsafeAllowNoneSignatureType)
@@ -118,7 +120,7 @@ func makeTestJwtToken(t *testing.T, scopes []string) string {
 }
 
 const validTestJWT = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJhenAiOiJ0ZXN0LWNsaWVudCIsInNjb3BlIjoicmVhZCB3cml0ZSBhbGwgc3QyMTM4Om9wOncifQ."
-const validTestJWTWithoutExecuteCommandScope = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJzY29wZSI6InJlYWQgd3JpdGUgYWxsIn0."
+const validTestJWTWithoutExecuteCommandScope = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJhenAiOiJ0ZXN0LWNsaWVudCIsInNjb3BlIjoicmVhZCB3cml0ZSBhbGwifQ."
 const validTestJWTWithCfgScope = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJhenAiOiJ0ZXN0LWNsaWVudCIsInNjb3BlIjoic3QyMTM4OmNmZyJ9."
 
 func newTestServer(t *testing.T, authzEnabled bool) *server {
@@ -222,6 +224,9 @@ func TestServer_ParseToken(t *testing.T) {
 		if ctx.Token.Raw != validTestJWT {
 			t.Errorf("expected token raw value %q, got %q", validTestJWT, ctx.Token.Raw)
 		}
+		if ctx.identity == (connectionIdentity{}) {
+			t.Error("expected connection identity to be derived from the token")
+		}
 		if !ctx.HasReadScope("all") {
 			t.Errorf("expected parsed token read scopes to include all, got %v", ctx.readScopes)
 		}
@@ -264,6 +269,7 @@ func TestServer_ParseToken(t *testing.T) {
 		}{
 			{name: "missing", accessToken: ""},
 			{name: "malformed", accessToken: "not-a-jwt"},
+			{name: "no identity", accessToken: "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzY29wZSI6InN0MjEzODptb24ifQ."}, // valid and scopes but does not carry sid, sub or client id
 		}
 
 		for _, tt := range tests {
@@ -274,8 +280,8 @@ func TestServer_ParseToken(t *testing.T) {
 				if status.Code != StatusCodeUnauthenticated {
 					t.Fatalf("expected UNAUTHENTICATED, got %v", status)
 				}
-				if ctx.Token != nil || ctx.readScopes != nil || ctx.writeScopes != nil {
-					t.Fatalf("expected no token or scopes on parse failure, got %+v", ctx)
+				if ctx.Token != nil || ctx.readScopes != nil || ctx.writeScopes != nil || ctx.identity != (connectionIdentity{}) {
+					t.Fatalf("expected no token, scopes or identity on parse failure, got %+v", ctx)
 				}
 				if len(ctx.Metadata) != 1 || !ctx.authzEnabled {
 					t.Fatalf("expected handler context to be unchanged on parse failure, got %+v", ctx)
