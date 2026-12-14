@@ -129,7 +129,7 @@ Transport behavior:
 - A token whose effective expiry has already passed at registration is rejected with Unauthenticated (`"Token expired"`), and the stream is not opened. gRPC and REST map that status as described in their own docs. A token still inside the leeway window has a future effective expiry, so registration succeeds and the connection stays open until that time.
 - With authorization disabled, the connection has no expiry and is never closed for token expiry.
 - A client extends its live streams by calling RefreshToken (gRPC) or `GET /st2138-api/v1/access` (REST) with a new token. The server matches connections from that token alone: the `sid` claim if present, otherwise `sub` plus the client id (`azp`, or `client_id` where `azp` is absent).
-- `connected: false` means this identity has no live connection. The client treats its streams as dead and reconnects. It is a successful response, not an error.
+- `connected: false` means the refresh matched no live connection, so no stream was extended. Any streams the client still holds stay open until their current expiry and then close. The client should open a new stream with the new token before that. It is a successful response, not an error.
 - `connected: true` and `exp: 0` means the connection has no expiry. Stop refreshing. That is what authorization-disabled servers always return, and they do it without validating a token.
 - The `exp` in the response is the new token's raw `exp` claim. The time the server actually stores is that claim plus the validator leeway.
 

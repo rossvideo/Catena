@@ -22,8 +22,10 @@ message RefreshTokenPayload {
 /* 
  * Response to the RefreshToken request.
  * connected is true when the presented token's identity matches a live
- * connection, and false when it matches none. False is a successful
- * response: the client treats its streams as terminated and reconnects.
+ * connection, and false when it matches none, so no stream was extended.
+ * Any streams the client still holds stay open until their current expiry
+ * and then close. The client should open a new stream with the new token
+ * before that. False is a successful response, not an error.
  * exp is the new token's raw exp claim, with no leeway. It is 0 when
  * connected is false, or when the connection has no expiry. connected
  * true with exp 0 means the connection never expires and the client
