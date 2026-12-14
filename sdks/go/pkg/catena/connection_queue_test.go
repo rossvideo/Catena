@@ -81,41 +81,6 @@ func stopQueueOnCleanup(t *testing.T, cq connectionQueueInterface) {
 	})
 }
 
-// runConcurrently releases every function at the same moment and waits for all of them,
-// failing the test if they have not all returned within 2 seconds.
-func runConcurrently(t *testing.T, funcs ...func()) {
-	t.Helper()
-
-	var ready, done sync.WaitGroup
-	start := make(chan struct{})
-	ready.Add(len(funcs))
-	done.Add(len(funcs))
-
-	for _, fn := range funcs {
-		go func(fn func()) {
-			defer done.Done()
-			ready.Done()
-			<-start
-			fn()
-		}(fn)
-	}
-
-	ready.Wait()
-	close(start)
-
-	finished := make(chan struct{})
-	go func() {
-		done.Wait()
-		close(finished)
-	}()
-
-	select {
-	case <-finished:
-	case <-time.After(2 * time.Second):
-		t.Fatal("concurrent functions did not return")
-	}
-}
-
 // waitForCleanup waits for every shutdown goroutine spawned by the sweep.
 func waitForCleanup(t *testing.T, cq *connectionQueue) {
 	t.Helper()
@@ -1250,6 +1215,7 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 				Kind: &protos.PushUpdates_Value{Value: &protos.PushUpdates_PushValue{Oid: "test/param"}},
 			}
 
+			var refreshWins, sweepWins int
 			for i := 0; i < 200; i++ {
 				cq, clock := newQueue(t)
 				originalExpiry := clock.Now().Add(time.Minute)
@@ -1275,6 +1241,7 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 				token, _, _ := getTokenAndScopes(cq, conn)
 
 				if matched == 1 {
+					refreshWins++
 					// If the refresh won the connection must be extended and not closed
 					// and the new token and scopes must be set
 
@@ -1290,7 +1257,7 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 
 					cq.deregisterConnection(conn.ID)
 				} else {
-
+					sweepWins++
 					// If the sweep won the connection must be expired
 					if reason != CloseReasonExpired || !expiry.Equal(originalExpiry) || token != oldToken {
 						t.Fatalf("iteration %d: refresh rejected but reason=%s expiry=%v oldToken=%v", i, reason, expiry, token == oldToken)
@@ -1308,10 +1275,14 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 					t.Fatalf("iteration %d: connection count = %d, want 0", i, cq.connectionCount())
 				}
 			}
+			t.Logf("winners: refresh=%d sweep=%d", refreshWins, sweepWins)
+			t.Logf("refresh won %.1f%%", 100*float64(refreshWins)/float64(refreshWins+sweepWins))
 		})
 
-		// A refresh arrives while the queue is shutting down.
+		// A refresh arrives while the queue is shutting down. To run it alone:
+		// go test -race -count=1 -v -run 'TestConnectionQueue_RefreshConnections/Test_Race_Conditions/refresh_racing_with_shutdown' ./pkg/catena/
 		t.Run("refresh racing with shutdown", func(t *testing.T) {
+			var refreshWins, shutdownWins int
 			for i := 0; i < 200; i++ {
 				cq, clock := newQueue(t)
 				originalExpiry := clock.Now().Add(time.Minute)
@@ -1337,11 +1308,13 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 				reason, expiry := readState(cq, conn)
 				token, _, _ := getTokenAndScopes(cq, conn)
 				if matched == 1 {
+					refreshWins++
 					// If the refresh ran first the new expiry and token must be set
 					if !expiry.Equal(newExpiry) || token != newToken {
 						t.Fatalf("iteration %d: refresh accepted but expiry=%v newToken=%v", i, expiry, token == newToken)
 					}
 				} else {
+					shutdownWins++
 					// If shutdown ran first the refresh must leave the original expiry and token
 					if !expiry.Equal(originalExpiry) || token != oldToken {
 						t.Fatalf("iteration %d: refresh rejected but expiry=%v oldToken=%v", i, expiry, token == oldToken)
@@ -1361,6 +1334,8 @@ func TestConnectionQueue_RefreshConnections(t *testing.T) {
 					t.Fatalf("iteration %d: connection count = %d, want 0", i, cq.connectionCount())
 				}
 			}
+			t.Logf("winners: refresh=%d shutdown=%d", refreshWins, shutdownWins)
+			t.Logf("refresh won %.1f%%", 100*float64(refreshWins)/float64(refreshWins+shutdownWins))
 		})
 	})
 }

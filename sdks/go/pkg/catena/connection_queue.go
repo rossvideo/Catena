@@ -357,8 +357,7 @@ func (cq *connectionQueue) refreshConnections(identity connectionIdentity, expir
 			continue
 		}
 
-		// Expired connection
-		if !conn.expiry.IsZero() && !now.Before(conn.expiry) {
+		if conn.expiredAtWithMutexHeld(now) {
 			continue
 		}
 
