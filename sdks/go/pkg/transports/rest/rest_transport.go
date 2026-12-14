@@ -623,11 +623,6 @@ func (t *Transport) handleAccess(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type refreshTokenResponse struct {
-	Connected bool   `json:"connected"`
-	Exp       uint64 `json:"exp"`
-}
-
 func (t *Transport) handleRefreshToken(w http.ResponseWriter, r *http.Request) {
 
 	reason := r.URL.Query().Get("reason")
@@ -639,9 +634,16 @@ func (t *Transport) handleRefreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	data, err := MarshalConnectionStatusJSON(result.Proto)
+	if err != nil {
+		t.log.Error("failed to marshal refresh token response", "error", err)
+		t.writeHTTPStatusResult(w, catena.StatusWithCode(catena.StatusCodeInternal, "failed to marshal response"))
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	if err := json.NewEncoder(w).Encode(refreshTokenResponse{Connected: result.Connected, Exp: result.Expiry}); err != nil {
+	if _, err := w.Write(data); err != nil {
 		t.log.Error("failed to write refresh token response", "error", err)
 	}
 }

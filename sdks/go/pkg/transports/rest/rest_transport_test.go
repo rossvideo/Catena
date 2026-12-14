@@ -1817,9 +1817,9 @@ func TestTransport_HandleAccess(t *testing.T) {
 	t.Run("GET routes to refresh token", func(t *testing.T) {
 		transport, runtime := makeTestTransport(t)
 		called := false
-		runtime.RefreshTokenFn = func(catena.TransportContext, string) (catena.RefreshTokenResult, catena.StatusResult) {
+		runtime.RefreshTokenFn = func(catena.TransportContext, string) (st2138.ConnectionStatus, catena.StatusResult) {
 			called = true
-			return catena.RefreshTokenResult{Connected: true, Expiry: 42}, catena.StatusWithCode(catena.StatusCodeOk, "")
+			return st2138.ConnectionStatus{Proto: &protos.ConnectionStatus{Connected: true, Exp: 42}}, catena.StatusWithCode(catena.StatusCodeOk, "")
 		}
 
 		rec := makeRequest(t, transport, http.MethodGet, path, "")
@@ -1861,10 +1861,10 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		transport, runtime := makeTestTransport(t)
 		var gotReason, gotToken string
-		runtime.RefreshTokenFn = func(ctx catena.TransportContext, reason string) (catena.RefreshTokenResult, catena.StatusResult) {
+		runtime.RefreshTokenFn = func(ctx catena.TransportContext, reason string) (st2138.ConnectionStatus, catena.StatusResult) {
 			gotReason = reason
 			gotToken = ctx.AccessToken
-			return catena.RefreshTokenResult{Connected: true, Expiry: 12345}, catena.StatusWithCode(catena.StatusCodeOk, "")
+			return st2138.ConnectionStatus{Proto: &protos.ConnectionStatus{Connected: true, Exp: 12345}}, catena.StatusWithCode(catena.StatusCodeOk, "")
 		}
 
 		rec := makeRequestWithHeaders(t, transport, http.MethodGet, path+"?reason=expiring", "", map[string]string{"Authorization": "Bearer abc"})
@@ -1889,11 +1889,11 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 
 	t.Run("success without reason", func(t *testing.T) {
 		transport, runtime := makeTestTransport(t)
-		runtime.RefreshTokenFn = func(_ catena.TransportContext, reason string) (catena.RefreshTokenResult, catena.StatusResult) {
+		runtime.RefreshTokenFn = func(_ catena.TransportContext, reason string) (st2138.ConnectionStatus, catena.StatusResult) {
 			if reason != "" {
 				t.Errorf("expected empty reason, got %q", reason)
 			}
-			return catena.RefreshTokenResult{Connected: false}, catena.StatusWithCode(catena.StatusCodeOk, "")
+			return st2138.ConnectionStatus{Proto: &protos.ConnectionStatus{Connected: false}}, catena.StatusWithCode(catena.StatusCodeOk, "")
 		}
 
 		rec := makeRequest(t, transport, http.MethodGet, path, "")
@@ -1910,8 +1910,8 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 
 	t.Run("refresh token returns error", func(t *testing.T) {
 		transport, runtime := makeTestTransport(t)
-		runtime.RefreshTokenFn = func(catena.TransportContext, string) (catena.RefreshTokenResult, catena.StatusResult) {
-			return catena.RefreshTokenResult{}, catena.StatusWithCode(catena.StatusCodeUnauthenticated, "invalid access token")
+		runtime.RefreshTokenFn = func(catena.TransportContext, string) (st2138.ConnectionStatus, catena.StatusResult) {
+			return st2138.ConnectionStatus{}, catena.StatusWithCode(catena.StatusCodeUnauthenticated, "invalid access token")
 		}
 
 		rec := makeRequest(t, transport, http.MethodGet, path, "")
@@ -1926,8 +1926,8 @@ func TestTransport_HandleRefreshToken(t *testing.T) {
 
 	t.Run("encode error is not returned", func(t *testing.T) {
 		transport, runtime := makeTestTransport(t)
-		runtime.RefreshTokenFn = func(catena.TransportContext, string) (catena.RefreshTokenResult, catena.StatusResult) {
-			return catena.RefreshTokenResult{Connected: true, Expiry: 1}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		runtime.RefreshTokenFn = func(catena.TransportContext, string) (st2138.ConnectionStatus, catena.StatusResult) {
+			return st2138.ConnectionStatus{Proto: &protos.ConnectionStatus{Connected: true, Exp: 1}}, catena.StatusWithCode(catena.StatusCodeOk, "")
 		}
 		rec := httptest.NewRecorder()
 		w := &failWriter{ResponseWriter: rec, failOnWrite: true}

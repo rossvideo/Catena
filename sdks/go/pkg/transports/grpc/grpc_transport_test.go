@@ -1981,8 +1981,8 @@ func TestTransport_ErrorMessages_DevVsProd(t *testing.T) {
 			devMessage: "invalid access token",
 			grpcCode:   codes.Unauthenticated,
 			setupHandlers: func(runtime *transporttest.StubServerRuntime) {
-				runtime.RefreshTokenFn = func(ctx catena.TransportContext, reason string) (catena.RefreshTokenResult, catena.StatusResult) {
-					return catena.RefreshTokenResult{}, catena.StatusWithCode(catena.StatusCodeUnauthenticated, "invalid access token")
+				runtime.RefreshTokenFn = func(ctx catena.TransportContext, reason string) (st2138.ConnectionStatus, catena.StatusResult) {
+					return st2138.ConnectionStatus{}, catena.StatusWithCode(catena.StatusCodeUnauthenticated, "invalid access token")
 				}
 			},
 			callEndpoint: func(client rpc.CatenaServiceClient, ctx context.Context) error {
@@ -2265,7 +2265,7 @@ func TestTransport_RefreshToken(t *testing.T) {
 
 	// call sets up a transport whose runtime RefreshToken is fn, then invokes
 	// the RPC with the access token in the outgoing metadata.
-	call := func(t *testing.T, fn func(catena.TransportContext, string) (catena.RefreshTokenResult, catena.StatusResult), reason string) (*protos.ConnectionStatus, error) {
+	call := func(t *testing.T, fn func(catena.TransportContext, string) (st2138.ConnectionStatus, catena.StatusResult), reason string) (*protos.ConnectionStatus, error) {
 		t.Helper()
 
 		ctx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", accessToken))
@@ -2280,10 +2280,10 @@ func TestTransport_RefreshToken(t *testing.T) {
 
 	t.Run("success passes token and reason and maps result", func(t *testing.T) {
 		var gotToken, gotReason string
-		resp, err := call(t, func(ctx catena.TransportContext, reason string) (catena.RefreshTokenResult, catena.StatusResult) {
+		resp, err := call(t, func(ctx catena.TransportContext, reason string) (st2138.ConnectionStatus, catena.StatusResult) {
 			gotToken = ctx.AccessToken
 			gotReason = reason
-			return catena.RefreshTokenResult{Connected: true, Expiry: 12345}, catena.StatusWithCode(catena.StatusCodeOk, "")
+			return st2138.ConnectionStatus{Proto: &protos.ConnectionStatus{Connected: true, Exp: 12345}}, catena.StatusWithCode(catena.StatusCodeOk, "")
 		}, "token about to expire")
 
 		assertNoError(t, err)
@@ -2303,8 +2303,8 @@ func TestTransport_RefreshToken(t *testing.T) {
 	})
 
 	t.Run("runtime error maps to gRPC code", func(t *testing.T) {
-		resp, err := call(t, func(catena.TransportContext, string) (catena.RefreshTokenResult, catena.StatusResult) {
-			return catena.RefreshTokenResult{}, catena.StatusWithCode(catena.StatusCodeUnauthenticated, "invalid access token")
+		resp, err := call(t, func(catena.TransportContext, string) (st2138.ConnectionStatus, catena.StatusResult) {
+			return st2138.ConnectionStatus{}, catena.StatusWithCode(catena.StatusCodeUnauthenticated, "invalid access token")
 		}, "test")
 
 		assertGRPCCode(t, err, codes.Unauthenticated, "RefreshToken")

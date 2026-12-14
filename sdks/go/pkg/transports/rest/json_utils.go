@@ -134,6 +134,21 @@ func MarshalAssetJSON(asset *protos.ExternalObjectPayload) ([]byte, error) {
 	return protoMarshalOpts.Marshal(asset)
 }
 
+// MarshalConnectionStatusJSON marshals a RefreshToken response to JSON
+// It uses EmitUnpopulated to keep "connected": false and "exp": 0 in the output,
+// since clients act on both. protojson writes uint64 as a JSON string, so exp is
+// re-set as a number to match the integer type in the connection_status schema.
+func MarshalConnectionStatusJSON(status *protos.ConnectionStatus) ([]byte, error) {
+	if status == nil {
+		return nil, nil
+	}
+	data, err := deviceMarshalOpts.Marshal(status)
+	if err != nil {
+		return nil, err
+	}
+	return injectJSONField(data, "exp", status.GetExp()), nil
+}
+
 // MarshalDeviceComponentJSON marshals one streamed DeviceComponent chunk to
 // JSON with the same SMPTE-compliant treatment as MarshalDeviceJSON: it uses
 // EmitUnpopulated so meaningful proto3 defaults survive (e.g. a constraint's

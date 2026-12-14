@@ -772,7 +772,7 @@ func (s *catenaService) RefreshToken(ctx context.Context, req *protos.RefreshTok
 		return nil, status.Error(ToGRPCCode(res.Code), res.Error)
 	}
 
-	return &protos.ConnectionStatus{Connected: result.Connected, Exp: result.Expiry}, nil
+	return result.Proto, nil
 }
 
 // RevokeAccess revokes access for a token

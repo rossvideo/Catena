@@ -3067,8 +3067,8 @@ func TestServer_AuthzDisabledAllowsRequestsWithoutToken(t *testing.T) {
 			endpoint: EndpointRefreshToken,
 			invoke: func(srv *server, handlerCalled *bool) StatusResult {
 				result, status := srv.RefreshToken(TransportContext{}, "test")
-				if !result.Connected || result.Expiry != 0 {
-					t.Fatalf("RefreshToken: expected {Connected: true, Expiry: 0}, got %+v", result)
+				if want := (&protos.ConnectionStatus{Connected: true}); !proto.Equal(result.Proto, want) {
+					t.Fatalf("RefreshToken: expected %v, got %v", want, result.Proto)
 				}
 				return status
 			},
@@ -3483,8 +3483,8 @@ func TestServer_RefreshToken(t *testing.T) {
 		if !status.IsOk() {
 			t.Fatalf("status = %+v, want OK", status)
 		}
-		if want := (RefreshTokenResult{Connected: true}); result != want {
-			t.Fatalf("result = %+v, want %+v", result, want)
+		if want := (&protos.ConnectionStatus{Connected: true}); !proto.Equal(result.Proto, want) {
+			t.Fatalf("result = %v, want %v", result.Proto, want)
 		}
 	})
 
@@ -3498,8 +3498,8 @@ func TestServer_RefreshToken(t *testing.T) {
 		if status.Code != StatusCodePermissionDenied {
 			t.Fatalf("status.Code = %v (%s), want PermissionDenied", status.Code, status.Error)
 		}
-		if result != (RefreshTokenResult{}) {
-			t.Fatalf("result = %+v, want the zero result", result)
+		if result.Proto != nil {
+			t.Fatalf("result = %v, want no proto", result.Proto)
 		}
 	})
 
@@ -3514,8 +3514,8 @@ func TestServer_RefreshToken(t *testing.T) {
 		if status.Code != StatusCodeUnauthenticated {
 			t.Fatalf("status.Code = %v (%s), want Unauthenticated", status.Code, status.Error)
 		}
-		if result != (RefreshTokenResult{}) {
-			t.Fatalf("result = %+v, want the zero result", result)
+		if result.Proto != nil {
+			t.Fatalf("result = %v, want no proto", result.Proto)
 		}
 	})
 
@@ -3531,8 +3531,8 @@ func TestServer_RefreshToken(t *testing.T) {
 			t.Fatalf("status = %+v, want OK", status)
 		}
 
-		if want := (RefreshTokenResult{Connected: true, Expiry: uint64(exp.Unix())}); result != want {
-			t.Fatalf("result = %+v, want %+v", result, want)
+		if want := (&protos.ConnectionStatus{Connected: true, Exp: uint64(exp.Unix())}); !proto.Equal(result.Proto, want) {
+			t.Fatalf("result = %v, want %v", result.Proto, want)
 		}
 
 		// The connection keeps the same effective expiry Connect would have stored.
@@ -3562,8 +3562,8 @@ func TestServer_RefreshToken(t *testing.T) {
 			if !status.IsOk() {
 				t.Fatalf("status = %+v, want OK", status)
 			}
-			if result != (RefreshTokenResult{}) {
-				t.Fatalf("result = %+v, want {Connected: false, Expiry: 0}", result)
+			if want := (&protos.ConnectionStatus{Connected: false}); !proto.Equal(result.Proto, want) {
+				t.Fatalf("result = %v, want %v", result.Proto, want)
 			}
 			if got := env.cq.getConnectionExpiry(conn); !got.Equal(originalExp) {
 				t.Fatalf("stored expiry = %v, want unchanged %v", got, originalExp)
@@ -3587,8 +3587,8 @@ func TestServer_RefreshToken(t *testing.T) {
 			if !status.IsOk() {
 				t.Fatalf("status = %+v, want OK", status)
 			}
-			if result != (RefreshTokenResult{}) {
-				t.Fatalf("result = %+v, want {Connected: false, Expiry: 0}", result)
+			if want := (&protos.ConnectionStatus{Connected: false}); !proto.Equal(result.Proto, want) {
+				t.Fatalf("result = %v, want %v", result.Proto, want)
 			}
 			if got := env.cq.getConnectionExpiry(conn); !got.Equal(originalExp) {
 				t.Fatalf("stored expiry = %v, want unchanged %v", got, originalExp)
@@ -3612,8 +3612,8 @@ func TestServer_RefreshToken(t *testing.T) {
 			if !status.IsOk() {
 				t.Fatalf("status = %+v, want OK", status)
 			}
-			if result != (RefreshTokenResult{}) {
-				t.Fatalf("result = %+v, want {Connected: false, Expiry: 0}", result)
+			if want := (&protos.ConnectionStatus{Connected: false}); !proto.Equal(result.Proto, want) {
+				t.Fatalf("result = %v, want %v", result.Proto, want)
 			}
 			if got := env.cq.getConnectionExpiry(conn); !got.Equal(originalExp) {
 				t.Fatalf("stored expiry = %v, want unchanged %v", got, originalExp)
@@ -3637,8 +3637,8 @@ func TestServer_RefreshToken(t *testing.T) {
 			if !status.IsOk() {
 				t.Fatalf("status = %+v, want OK", status)
 			}
-			if result != (RefreshTokenResult{}) {
-				t.Fatalf("result = %+v, want {Connected: false, Expiry: 0}", result)
+			if want := (&protos.ConnectionStatus{Connected: false}); !proto.Equal(result.Proto, want) {
+				t.Fatalf("result = %v, want %v", result.Proto, want)
 			}
 			if got := env.cq.getConnectionExpiry(conn); !got.Equal(originalExp) {
 				t.Fatalf("stored expiry = %v, want unchanged %v", got, originalExp)
