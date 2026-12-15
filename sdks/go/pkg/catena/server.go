@@ -970,7 +970,7 @@ func (s *server) InvokeGetDeviceHandler(transportContext TransportContext, req G
 				}
 			}
 			if result := ValidateSubscribedOids(req.SubscribedOids); result.IsError() {
-				return struct{}{}, result // TODO: Unreachable until the spec is updated. Make sure coverage reaches here after updating.
+				return struct{}{}, result
 			}
 			out := stream
 			// Only touch the handler's chunks when the SDK manages the product for

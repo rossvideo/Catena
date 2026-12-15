@@ -133,9 +133,12 @@ func ValidateFqoid(fqoid string) StatusResult {
 }
 
 // ValidateSubscribedOids reports whether subscribedOids is a list of valid fqoids.
-// TODO: Subscribed OIDs currently do not have a regex, so we just return Ok for now.
-// Implement this when the spec is updated.
 func ValidateSubscribedOids(subscribedOids []string) StatusResult {
+	for _, oid := range subscribedOids {
+		if result := ValidateFqoid(oid); result.IsError() {
+			return result
+		}
+	}
 	return StatusWithCode(StatusCodeOk, "")
 }
 
