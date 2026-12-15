@@ -40,6 +40,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -179,6 +180,99 @@ func TestHandlerContext(t *testing.T) {
 		handler.Logger().Info("dropped")
 		if discarded.Len() != 0 || strings.Contains(buf.String(), `"msg":"dropped"`) {
 			t.Fatalf("nil SetLogger must discard, got default %q handler %q", discarded.String(), buf.String())
+		}
+	})
+}
+
+func TestHandlerContext_MetadataLookup(t *testing.T) {
+	ctx := HandlerContext{Metadata: map[string][]string{
+		"request-start": {"1", "2"},
+		"empty":         {},
+	}}
+
+	t.Run("mixed-case key is found", func(t *testing.T) {
+		for _, key := range []string{"request-start", "Request-Start", "ReQuEst-StArT", "REQUEST-START"} {
+			if got, ok := ctx.MetadataValue(key); !ok || got != "1" {
+				t.Errorf("MetadataValue(%q) = %q, %v; want \"1\", true", key, got, ok)
+			}
+		}
+	})
+
+	t.Run("multiple values are returned in order", func(t *testing.T) {
+		if got := ctx.MetadataValues("Request-Start"); !reflect.DeepEqual(got, []string{"1", "2"}) {
+			t.Errorf("MetadataValues = %v; want [1 2]", got)
+		}
+	})
+
+	t.Run("missing key", func(t *testing.T) {
+		if got := ctx.MetadataValues("Missing"); got != nil {
+			t.Errorf("MetadataValues = %v; want nil", got)
+		}
+		if got, ok := ctx.MetadataValue("Missing"); ok || got != "" {
+			t.Errorf("MetadataValue = %q, %v; want \"\", false", got, ok)
+		}
+	})
+
+	t.Run("key present with no values", func(t *testing.T) {
+		if got := ctx.MetadataValues("Empty"); len(got) != 0 {
+			t.Errorf("MetadataValues = %v; want no values", got)
+		}
+		if got, ok := ctx.MetadataValue("Empty"); ok || got != "" {
+			t.Errorf("MetadataValue = %q, %v; want \"\", false", got, ok)
+		}
+	})
+
+	t.Run("nil metadata", func(t *testing.T) {
+		var zero HandlerContext
+		if got, ok := zero.MetadataValue("Anything"); ok || got != "" {
+			t.Errorf("MetadataValue = %q, %v; want \"\", false", got, ok)
+		}
+	})
+}
+
+func TestNormalizeMetadata(t *testing.T) {
+	t.Run("nil stays nil", func(t *testing.T) {
+		if got := normalizeMetadata(nil); got != nil {
+			t.Errorf("expected nil, got %v", got)
+		}
+	})
+
+	t.Run("empty stays empty and non-nil", func(t *testing.T) {
+		got := normalizeMetadata(map[string][]string{})
+		if got == nil || len(got) != 0 {
+			t.Errorf("expected empty non-nil map, got %#v", got)
+		}
+	})
+
+	t.Run("key with no values is preserved", func(t *testing.T) {
+		got := normalizeMetadata(map[string][]string{"X-Empty": {}})
+		values, ok := got["x-empty"]
+		if !ok || len(values) != 0 {
+			t.Errorf("expected x-empty present with no values, got %#v", got)
+		}
+	})
+
+	t.Run("merge order is deterministic", func(t *testing.T) {
+		in := map[string][]string{"b-key": {"3"}, "B-Key": {"1"}, "B-KEY": {"2"}}
+		want := []string{"2", "1", "3"} // sorted original keys: "B-KEY", "B-Key", "b-key"
+		// multiple checks to make sure the order isn't randomly correct
+		for range 20 {
+			if got := normalizeMetadata(in)["b-key"]; !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %v, want %v", got, want)
+			}
+		}
+	})
+
+	t.Run("value slices are copied", func(t *testing.T) {
+		in := map[string][]string{"x-key": {"a"}}
+		out := normalizeMetadata(in)
+		in["x-key"][0] = "mutated-input"
+		if out["x-key"][0] != "a" {
+			t.Errorf("output aliases input: %v", out)
+		}
+		out["x-key"][0] = "mutated-output"
+		if in["x-key"][0] != "mutated-input" {
+			t.Errorf("input aliases output: %v", in)
 		}
 	})
 }

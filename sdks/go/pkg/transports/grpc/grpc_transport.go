@@ -264,6 +264,7 @@ func (t *Transport) sanitizeGRPCError(err error) error {
 	if !ok {
 		return status.Error(codes.Unknown, codes.Unknown.String())
 	}
+
 	return status.Error(st.Code(), st.Code().String())
 }
 
@@ -595,7 +596,12 @@ func (s *catenaService) UpdateSubscriptions(req *protos.UpdateSubscriptionsPaylo
 	return status.Error(codes.Unimplemented, "UpdateSubscriptions not implemented")
 }
 
-// Connect establishes a streaming connection for push updates
+// Connect establishes a streaming connection for push updates.
+// The stream ends when the client disconnects, the server shuts the
+// connection down (Unavailable, "server shutting down"), or the connection's
+// token expires (Unauthenticated, "token expired"). A token whose
+// effective expiry has already passed is rejected at registration and the
+// stream is not opened.
 func (s *catenaService) Connect(req *protos.ConnectPayload, stream grpc.ServerStreamingServer[protos.PushUpdates]) error {
 	// Register this connection with the runtime using this transport as owner.
 	// Owner association allows targeted cleanup (ShutdownTransportConnections(owner))
@@ -612,13 +618,18 @@ func (s *catenaService) Connect(req *protos.ConnectPayload, stream grpc.ServerSt
 
 	// Listen for updates and client disconnect
 	ctx := stream.Context()
+
 	for {
 		select {
 		case <-ctx.Done():
 			s.transport.log.Info("gRPC client disconnected", "connID", conn.ID)
 			return ctx.Err()
 		case <-conn.Done:
-			s.transport.log.Info("gRPC connection shut down by server", "connID", conn.ID)
+			if conn.CloseReason() == catena.CloseReasonExpired {
+				s.transport.log.Info("gRPC connection closed", "connID", conn.ID, "reason", catena.CloseReasonExpired)
+				return status.Error(codes.Unauthenticated, "Token expired")
+			}
+			s.transport.log.Info("gRPC connection shut down by server", "connID", conn.ID, "reason", conn.CloseReason())
 			return status.Error(codes.Unavailable, "server shutting down")
 		case update := <-conn.Updates:
 			if err := stream.Send(update); err != nil {
