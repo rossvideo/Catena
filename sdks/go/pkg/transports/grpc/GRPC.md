@@ -140,9 +140,9 @@ its wire proto (`DeviceComponent` / `ExternalObjectPayload` /
   `stream.SendDevice`; a small device model is typically sent whole that way.
   A large one may be sent as a device skeleton followed by param /
   shared-constraint / menu / command / language-pack components sent with
-  `stream.Send` (`st2138.ParamComponent`, `ConstraintComponent`,
-  `MenuComponent`, `CommandComponent`, `LanguagePackComponent`). Clients merge
-  the components back into one device model.
+  `stream.Send` (`st2138.ParamComponent`, `st2138.ConstraintComponent`,
+  `st2138.MenuComponent`, `st2138.CommandComponent`, `st2138.LanguagePackComponent`).
+  Clients merge the components back into one device model.
 - `ExternalObjectRequest`: a large asset may be broken into several
   `ExternalObjectPayload` chunks; the client concatenates the embedded
   payload bytes in send order (metadata, digest, and cachable come from the
