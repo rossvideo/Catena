@@ -920,7 +920,7 @@ func TestTransport_GetParam_NilComponent(t *testing.T) {
 	defer cleanup()
 
 	runtime.GetComponentFn = func(ctx catena.TransportContext, req catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult) {
-		return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeOk, "")
+		return catena.ReplyWithCode(st2138.ComponentResponse{}, catena.StatusCodeOk)
 	}
 
 	client, cleanup := setupGRPCClient(t, ctx, lis)
@@ -1054,7 +1054,7 @@ func TestTransport_GetComponent_NilResponse(t *testing.T) {
 	defer cleanup()
 
 	runtime.GetComponentFn = func(ctx catena.TransportContext, req catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult) {
-		return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeOk, "")
+		return catena.ReplyWithCode(st2138.ComponentResponse{}, catena.StatusCodeOk)
 	}
 
 	client, cleanup := setupGRPCClient(t, ctx, lis)

@@ -861,7 +861,7 @@ func TestTransport_GetComponent_HandlerError(t *testing.T) {
 func TestTransport_GetComponent_NilResponse(t *testing.T) {
 	transport, runtime := makeTestTransport(t)
 	runtime.GetComponentFn = func(ctx catena.TransportContext, req catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult) {
-		return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeOk, "")
+		return catena.ReplyWithCode(st2138.ComponentResponse{}, catena.StatusCodeOk)
 	}
 	rec := makeRequest(t, transport, http.MethodGet, "/st2138-api/v1/0/component/PARAM/brightness", "")
 	assertStatus(t, rec, http.StatusInternalServerError)
