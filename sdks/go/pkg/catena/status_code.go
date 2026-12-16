@@ -38,10 +38,6 @@
 
 package catena
 
-import (
-	"github.com/rossvideo/catena/sdks/go/pkg/st2138"
-)
-
 // StatusCode is a transport-neutral outcome for handlers. Values 0-16 match
 // gRPC's canonical code space (ST 2138-11 §6.2 Table 2) and map 1:1 in the
 // gRPC transport. See StatusCode.md for per-code semantics and how the REST
@@ -141,28 +137,22 @@ const (
 	StatusCodeUnauthenticated StatusCode = 16
 )
 
-// ResponseType is a constraint for types that can be returned from handlers
-type ResponseType interface {
-	st2138.Value | st2138.Asset | st2138.Device | st2138.Param | st2138.ComponentResponse | LanguagePack |
-		st2138.ParamComponent | st2138.ConstraintComponent | st2138.MenuComponent | st2138.CommandComponent | st2138.LanguagePackComponent
-}
-
 // Reply returns a successful response (StatusCodeOk) with the given value.
 // Usage: catena.Reply(value), catena.Reply(asset), catena.Reply(device)
-func Reply[T ResponseType](value T) (T, StatusResult) {
+func Reply[T any](value T) (T, StatusResult) {
 	return value, StatusResult{Code: StatusCodeOk}
 }
 
 // ReplyWithCode returns a response with the given value and status code.
 // Usage: catena.ReplyWithCode(value, catena.StatusCodeOk)
-func ReplyWithCode[T ResponseType](value T, code StatusCode) (T, StatusResult) {
+func ReplyWithCode[T any](value T, code StatusCode) (T, StatusResult) {
 	return value, StatusResult{Code: code}
 }
 
 // ReplyError returns an error response with the given status code and message.
 // The value returned is the zero value of T.
 // Usage: catena.ReplyError[st2138.Value](catena.StatusCodeNotFound, "not found")
-func ReplyError[T ResponseType](code StatusCode, msg string) (T, StatusResult) {
+func ReplyError[T any](code StatusCode, msg string) (T, StatusResult) {
 	var zero T
 	return zero, StatusResult{Code: code, Error: msg}
 }

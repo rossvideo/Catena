@@ -904,7 +904,7 @@ func TestTransport_GetParam_HandlerError(t *testing.T) {
 		if req.Kind != st2138.ComponentKindParam {
 			t.Errorf("expected kind PARAM, got %v", req.Kind)
 		}
-		return st2138.ComponentResponse{}, catena.StatusWithCode(catena.StatusCodeNotFound, "param not found")
+		return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeNotFound, "param not found")
 	}
 
 	client, cleanup := setupGRPCClient(t, ctx, lis)
@@ -920,7 +920,7 @@ func TestTransport_GetParam_NilComponent(t *testing.T) {
 	defer cleanup()
 
 	runtime.GetComponentFn = func(ctx catena.TransportContext, req catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult) {
-		return st2138.ComponentResponse{}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeOk, "")
 	}
 
 	client, cleanup := setupGRPCClient(t, ctx, lis)
@@ -1054,7 +1054,7 @@ func TestTransport_GetComponent_NilResponse(t *testing.T) {
 	defer cleanup()
 
 	runtime.GetComponentFn = func(ctx catena.TransportContext, req catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult) {
-		return st2138.ComponentResponse{}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeOk, "")
 	}
 
 	client, cleanup := setupGRPCClient(t, ctx, lis)

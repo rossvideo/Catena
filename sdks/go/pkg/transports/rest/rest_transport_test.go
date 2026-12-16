@@ -708,7 +708,7 @@ func TestTransport_GetParam_HandlerError(t *testing.T) {
 		if req.Kind != st2138.ComponentKindParam {
 			t.Errorf("expected kind PARAM, got %v", req.Kind)
 		}
-		return st2138.ComponentResponse{}, catena.StatusWithCode(catena.StatusCodeNotFound, "param not found")
+		return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeNotFound, "param not found")
 	}
 
 	rec := makeRequest(t, transport, http.MethodGet, "/st2138-api/v1/0/param/missing", "")
@@ -852,7 +852,7 @@ func TestTransport_GetComponent_MethodNotAllowed(t *testing.T) {
 func TestTransport_GetComponent_HandlerError(t *testing.T) {
 	transport, runtime := makeTestTransport(t)
 	runtime.GetComponentFn = func(ctx catena.TransportContext, req catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult) {
-		return st2138.ComponentResponse{}, catena.StatusWithCode(catena.StatusCodeNotFound, "component not found")
+		return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeNotFound, "component not found")
 	}
 	rec := makeRequest(t, transport, http.MethodGet, "/st2138-api/v1/0/component/MENU/missing", "")
 	assertStatus(t, rec, http.StatusNotFound)
@@ -861,7 +861,7 @@ func TestTransport_GetComponent_HandlerError(t *testing.T) {
 func TestTransport_GetComponent_NilResponse(t *testing.T) {
 	transport, runtime := makeTestTransport(t)
 	runtime.GetComponentFn = func(ctx catena.TransportContext, req catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult) {
-		return st2138.ComponentResponse{}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeOk, "")
 	}
 	rec := makeRequest(t, transport, http.MethodGet, "/st2138-api/v1/0/component/PARAM/brightness", "")
 	assertStatus(t, rec, http.StatusInternalServerError)

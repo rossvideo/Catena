@@ -3150,7 +3150,7 @@ func TestServer_AuthzDisabledAllowsRequestsWithoutToken(t *testing.T) {
 					*handlerCalled = true
 					proto, err := st2138.NewParamInt32(1).Build()
 					if err != nil {
-						return ReplyError[st2138.ParamComponent](StatusCodeInternal, err.Error())
+						return ReplyError[st2138.Component](StatusCodeInternal, err.Error())
 					}
 					return Reply(st2138.ParamComponent{Param: st2138.Param{Proto: proto.Proto}})
 				})

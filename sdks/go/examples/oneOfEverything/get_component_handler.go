@@ -30,7 +30,7 @@ func registerGetComponentHandlers(srv catena.Server, counter *CounterState, stat
 			case st2138.ComponentKindParam, st2138.ComponentKindConstraint, st2138.ComponentKindMenu, st2138.ComponentKindCommand:
 				return deviceComponent(req, counter, state)
 			default:
-				return nil, catena.StatusWithCode(catena.StatusCodeNotFound, "component not found: kind="+req.Kind.String())
+				return catena.ReplyError[st2138.Component](catena.StatusCodeNotFound, "component not found: kind="+req.Kind.String())
 			}
 		})
 	}
@@ -39,43 +39,43 @@ func registerGetComponentHandlers(srv catena.Server, counter *CounterState, stat
 func deviceComponent(req catena.GetComponentRequest, counter *CounterState, state *ExampleState) (st2138.Component, catena.StatusResult) {
 	device, status := buildDeviceDefinition(req.Slot, counter, state)
 	if status.IsError() {
-		return nil, status
+		return catena.ReplyError[st2138.Component](status.Code, status.Error)
 	}
 
 	switch req.Kind {
 	case st2138.ComponentKindParam:
 		param, found := lookupNested(device.Proto.GetParams(), req.Fqoid)
 		if !found {
-			return nil, catena.StatusWithCode(catena.StatusCodeNotFound, "param not found: "+req.Fqoid)
+			return catena.ReplyError[st2138.Component](catena.StatusCodeNotFound, "param not found: "+req.Fqoid)
 		}
 		return catena.Reply(st2138.ParamComponent{Oid: req.Fqoid, Param: st2138.Param{Proto: param}})
 	case st2138.ComponentKindCommand:
 		command, found := lookupNested(device.Proto.GetCommands(), req.Fqoid)
 		if !found {
-			return nil, catena.StatusWithCode(catena.StatusCodeNotFound, "command not found: "+req.Fqoid)
+			return catena.ReplyError[st2138.Component](catena.StatusCodeNotFound, "command not found: "+req.Fqoid)
 		}
 		return catena.Reply(st2138.CommandComponent{Oid: req.Fqoid, Command: st2138.Param{Proto: command}})
 	case st2138.ComponentKindConstraint:
 		constraint, found := device.Proto.GetConstraints()[req.Fqoid]
 		if !found {
-			return nil, catena.StatusWithCode(catena.StatusCodeNotFound, "constraint not found: "+req.Fqoid)
+			return catena.ReplyError[st2138.Component](catena.StatusCodeNotFound, "constraint not found: "+req.Fqoid)
 		}
 		return catena.Reply(st2138.ConstraintComponent{Oid: req.Fqoid, Constraint: st2138.Constraint{Proto: constraint}})
 	case st2138.ComponentKindMenu:
 		menu, found := lookupMenu(device.Proto.GetMenuGroups(), req.Fqoid)
 		if !found {
-			return nil, catena.StatusWithCode(catena.StatusCodeNotFound, "menu not found: "+req.Fqoid)
+			return catena.ReplyError[st2138.Component](catena.StatusCodeNotFound, "menu not found: "+req.Fqoid)
 		}
 		return catena.Reply(st2138.MenuComponent{Oid: req.Fqoid, Menu: st2138.Menu{Proto: menu}})
 	default:
-		return nil, catena.StatusWithCode(catena.StatusCodeNotFound, "component not found: kind="+req.Kind.String())
+		return catena.ReplyError[st2138.Component](catena.StatusCodeNotFound, "component not found: kind="+req.Kind.String())
 	}
 }
 
 func languagePackComponent(languages *LanguageStore, slot uint16, language string) (st2138.Component, catena.StatusResult) {
 	pack, ok := languages.Get(slot, language)
 	if !ok {
-		return nil, catena.StatusWithCode(catena.StatusCodeNotFound, "language not found: "+language)
+		return catena.ReplyError[st2138.Component](catena.StatusCodeNotFound, "language not found: "+language)
 	}
 	return catena.Reply(st2138.LanguagePackComponent{Language: language, Pack: pack.Proto})
 }

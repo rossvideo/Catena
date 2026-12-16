@@ -231,7 +231,7 @@ func registerAuthz(srv catena.Server) {
 
 	srv.RegisterGetComponentHandler(authzSlot, func(ctx catena.HandlerContext, req catena.GetComponentRequest) (st2138.Component, catena.StatusResult) {
 		if req.Kind != st2138.ComponentKindParam {
-			return nil, catena.StatusWithCode(catena.StatusCodeNotFound, "component not found")
+			return catena.ReplyError[st2138.Component](catena.StatusCodeNotFound, "component not found")
 		}
 		if ctx.HasReadScope(st2138.ScopeMon) {
 			switch req.Fqoid {
@@ -239,7 +239,7 @@ func registerAuthz(srv catena.Server) {
 				if ctx.AuthzEnabled() {
 					userAccessParam, err := makeUserAccess(ctx)
 					if err != nil {
-						return nil, catena.StatusWithCode(catena.StatusCodeInternal, "failed to make user access param")
+						return catena.ReplyError[st2138.Component](catena.StatusCodeInternal, "failed to make user access param")
 					}
 					return catena.Reply(st2138.ParamComponent{Oid: req.Fqoid, Param: userAccessParam})
 				}
@@ -247,7 +247,7 @@ func registerAuthz(srv catena.Server) {
 				if ctx.AuthzEnabled() {
 					claimsParam, err := makeClaims(ctx)
 					if err != nil {
-						return nil, catena.StatusWithCode(catena.StatusCodeInternal, "failed to make claims param")
+						return catena.ReplyError[st2138.Component](catena.StatusCodeInternal, "failed to make claims param")
 					}
 					return catena.Reply(st2138.ParamComponent{Oid: req.Fqoid, Param: claimsParam})
 				}
@@ -255,19 +255,19 @@ func registerAuthz(srv catena.Server) {
 				if !ctx.AuthzEnabled() {
 					authzStatusParam := makeAuthzStatus(ctx)
 					if authzStatusParam == nil {
-						return nil, catena.StatusWithCode(catena.StatusCodeInternal, "failed to make authz status param")
+						return catena.ReplyError[st2138.Component](catena.StatusCodeInternal, "failed to make authz status param")
 					}
 					return catena.Reply(st2138.ParamComponent{Oid: req.Fqoid, Param: *authzStatusParam})
 				}
 			case rolesTable:
 				rolesTableParam, err := makeRolesTable()
 				if err != nil {
-					return nil, catena.StatusWithCode(catena.StatusCodeInternal, "failed to make roles table param")
+					return catena.ReplyError[st2138.Component](catena.StatusCodeInternal, "failed to make roles table param")
 				}
 				return catena.Reply(st2138.ParamComponent{Oid: req.Fqoid, Param: rolesTableParam})
 			}
 		}
-		return nil, catena.StatusWithCode(catena.StatusCodeNotFound, "component not found")
+		return catena.ReplyError[st2138.Component](catena.StatusCodeNotFound, "component not found")
 	})
 
 	srv.RegisterGetValueHandler(authzSlot, func(ctx catena.HandlerContext, req catena.GetValueRequest) (st2138.Value, catena.StatusResult) {
