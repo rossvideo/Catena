@@ -213,6 +213,8 @@ TEST_F(CommonConnectTest, updateResponseAuthzOff) {
     
     connect->updateResponse_(testOid, &param, 0);
     EXPECT_TRUE(connect->hasUpdate());
+    // Pushed oids are sent without the leading '/'.
+    EXPECT_EQ(connect->getResponse().value().oid(), "test/param");
 }
 
 // Test 1.3: EXPECT FALSE - Parameter updateResponse authorization check when enabled but fails

@@ -122,4 +122,23 @@ std::string param_value_string(const st2138::Value& value);
  */
 bool readTimestamp(std::string& value, long& dest);
 
+/**
+ * @brief Converts an fqoid to the SDK's internal form, which has a leading '/'.
+ *
+ * ST 2138 fqoids have no leading slash, but some clients still send one, so
+ * both forms are accepted. An empty string is returned unchanged.
+ *
+ * @param oid The fqoid, with or without a leading '/'.
+ * @return The fqoid with a leading '/'.
+ */
+std::string withLeadingSlash(const std::string& oid);
+
+/**
+ * @brief Converts an fqoid to the ST 2138 wire form, which has no leading '/'.
+ *
+ * @param oid The fqoid, with or without a leading '/'.
+ * @return The fqoid without a leading '/'.
+ */
+std::string withoutLeadingSlash(const std::string& oid);
+
 }  // namespace catena

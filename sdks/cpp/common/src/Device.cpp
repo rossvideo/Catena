@@ -47,7 +47,16 @@
 
 using namespace catena::common;
 
+namespace {
+void normalizeOids(st2138::MultiSetValuePayload& src) {
+    for (st2138::SetValuePayload& setValuePayload : *src.mutable_values()) {
+        setValuePayload.set_oid(catena::withLeadingSlash(setValuePayload.oid()));
+    }
+}
+}
+
 bool Device::tryMultiSetValue (st2138::MultiSetValuePayload src, catena::exception_with_status& ans, const IAuthorizer& authz) {
+    normalizeOids(src);
     // Making sure multi set is enabled.
     if (src.values_size() > 1 && !multi_set_enabled_) {
         ans = catena::exception_with_status("Multi-set is disabled for the device in slot " + std::to_string(slot_), catena::StatusCode::PERMISSION_DENIED);
@@ -102,6 +111,7 @@ bool Device::tryMultiSetValue (st2138::MultiSetValuePayload src, catena::excepti
 }
 
 catena::exception_with_status Device::commitMultiSetValue (st2138::MultiSetValuePayload src, const IAuthorizer& authz) {
+    normalizeOids(src);
     catena::exception_with_status ans{"", catena::StatusCode::OK};
     // Looping through and commiting all setValue operations.
     for (const st2138::SetValuePayload& setValuePayload : src.values()) {
@@ -169,7 +179,7 @@ catena::exception_with_status Device::getValue (const std::string& jptr, st2138:
      * invalid, so we use a try catch block to catch it.
      */
     try {
-        catena::common::Path path(jptr);
+        catena::common::Path path(catena::withLeadingSlash(jptr));
         if (path.back_is_index() && path.back_as_index() == catena::common::Path::kEnd) {
             // Index is "-"
             ans = catena::exception_with_status("Index out - of bounds in path " + jptr, catena::StatusCode::OUT_OF_RANGE);
@@ -261,7 +271,7 @@ std::unique_ptr<IParam> Device::getParam(const std::string& fqoid, catena::excep
     // The Path constructor will throw an exception if the json pointer is invalid, so we use a try catch block to catch it.
     std::unique_ptr<IParam> result = nullptr;
     try {
-        catena::common::Path path(fqoid);
+        catena::common::Path path(catena::withLeadingSlash(fqoid));
         result = getParam(path, status, authz);
     } catch (const catena::exception_with_status& why) {
         status = catena::exception_with_status(why.what(), why.status);
@@ -337,7 +347,7 @@ std::unique_ptr<IParam> Device::getCommand(const std::string& fqoid, catena::exc
     std::unique_ptr<IParam> command = nullptr;
     // Path will throw an exception if the json pointer is invalid.
     try {
-        catena::common::Path path(fqoid);
+        catena::common::Path path(catena::withLeadingSlash(fqoid));
         // Making sure path is valid.
         if (path.empty() || !path.front_is_string()) {
             status = catena::exception_with_status("Invalid json pointer", catena::StatusCode::INVALID_ARGUMENT);

@@ -291,6 +291,18 @@ TEST_F(SubscriptionManagerTest, Subscription_IsSubscribed) {
     EXPECT_FALSE(manager->isSubscribed("/test/param2", *device));
 }
 
+// Test 1.7: Success case - OIDs with and without a leading '/' are equivalent
+TEST_F(SubscriptionManagerTest, Subscription_LeadingSlashOptional) {
+    catena::exception_with_status rc("", catena::StatusCode::OK);
+    EXPECT_TRUE(manager->addSubscription("test/param", *device, rc, authz_));
+    EXPECT_TRUE(manager->isSubscribed("/test/param", *device));
+    EXPECT_TRUE(manager->isSubscribed("test/param", *device));
+    EXPECT_FALSE(manager->addSubscription("/test/param", *device, rc, authz_));
+    EXPECT_EQ(rc.status, catena::StatusCode::ALREADY_EXISTS);
+    EXPECT_TRUE(manager->removeSubscription("test/param", *device, rc));
+    EXPECT_FALSE(manager->isSubscribed("/test/param", *device));
+}
+
 // ======= 2. WILDCARD SUBSCRIPTION TESTS =======   
 
 // Test 2.1: Success case - Basic wildcard pattern validation

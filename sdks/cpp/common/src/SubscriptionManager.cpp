@@ -29,10 +29,12 @@
  */
 
 #include <SubscriptionManager.h>
+#include <utils.h>
 using catena::common::SubscriptionManager;
 
 // Add a subscription (unique or wildcard)
-bool SubscriptionManager::addSubscription(const std::string& oid, IDevice& dm, exception_with_status& rc, const IAuthorizer& authz) {
+bool SubscriptionManager::addSubscription(const std::string& fqoid, IDevice& dm, exception_with_status& rc, const IAuthorizer& authz) {
+    const std::string oid = catena::withLeadingSlash(fqoid);
     std::lock_guard sg(mtx_);
     rc = catena::exception_with_status{"", catena::StatusCode::OK};
     bool wildcard = isWildcard(oid);
@@ -84,7 +86,8 @@ bool SubscriptionManager::addSubscription(const std::string& oid, IDevice& dm, e
 }
 
 // Remove a subscription (either unique or wildcard)
-bool SubscriptionManager::removeSubscription(const std::string& oid, const IDevice& dm, catena::exception_with_status& rc) {
+bool SubscriptionManager::removeSubscription(const std::string& fqoid, const IDevice& dm, catena::exception_with_status& rc) {
+    const std::string oid = catena::withLeadingSlash(fqoid);
     std::lock_guard sg(mtx_);
     rc = catena::exception_with_status{"", catena::StatusCode::OK};
     // Getting set of subscriptions for the specified device.
@@ -131,7 +134,8 @@ bool SubscriptionManager::isWildcard(const std::string& oid) {
     return oid.length() >= 2 && oid.substr(oid.length() - 2) == "/*";
 }
 
-bool SubscriptionManager::isSubscribed(const std::string& oid, const IDevice& dm) {
+bool SubscriptionManager::isSubscribed(const std::string& fqoid, const IDevice& dm) {
+    const std::string oid = catena::withLeadingSlash(fqoid);
     std::lock_guard sg(mtx_);
     return subscriptions_.contains(dm.slot()) && subscriptions_[dm.slot()].contains(oid);
 }
