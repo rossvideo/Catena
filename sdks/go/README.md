@@ -148,6 +148,12 @@ cfg, err := catena.InitOptions()  // reads CATENA_ENV, CATENA_PORT, etc.
 cfg, err := catena.InitOptions(catena.Options{Prefix: "MYAPP", AppName: "my_app"})  // reads MYAPP_ENV, MYAPP_PORT, etc.
 ```
 
+### JWT
+
+When authorization is enabled, an access token is rejected unless it carries `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, and `scope`, and at least one of `azp` and `client_id`. `sid` may be omitted. `scope` must be a string and may be empty. `aud` may be a string or an array of strings. `jti` is not checked as a UUID. These presence and type checks always run. There is no option to turn one of them off.
+
+`exp` must not have passed, `nbf` must have been reached, and `iat` must not be in the future. `JwtValidationOptions.Leeway` applies to all three.
+
 ## Container Healthchecks
 
 [`cmd/catena-healthcheck`](cmd/catena-healthcheck) is a static binary for container `HEALTHCHECK`s and Kubernetes exec probes, usable in distroless images. It reads the same environment variables and flags as the device and checks every enabled transport (REST and/or gRPC).
