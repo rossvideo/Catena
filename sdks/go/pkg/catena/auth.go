@@ -374,7 +374,7 @@ var requiredClaims = []string{
 
 // requiredOneOf lists groups of claims where at least one must be present.
 var requiredOneOf = [][]string{
-	{"azp", "client_id", "sid"},
+	{"azp", "client_id"},
 }
 
 // stringClaims are the claims the jwt library cannot validate. When one is
@@ -386,7 +386,7 @@ var stringClaims = []string{
 	"scope",
 	"azp",
 	"client_id",
-	"sid",
+	"sid", // optional claim
 }
 
 // ValidateJWT verifies a JWT signature against the provided JWKS URL.
