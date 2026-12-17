@@ -76,6 +76,7 @@ const (
 	EndpointDeleteLanguagePack
 	EndpointConnect
 	EndpointListLanguages
+	EndpointRefreshToken
 
 	// endpointTypeMax is a sentinel that must always be last. Add new endpoint
 	// types above it. It is not a real endpoint; it bounds the enumeration so
@@ -122,6 +123,8 @@ func (e EndpointType) String() string {
 		return "Connect"
 	case EndpointListLanguages:
 		return "ListLanguages"
+	case EndpointRefreshToken:
+		return "RefreshToken"
 	default:
 		return "Unknown"
 	}
@@ -375,6 +378,7 @@ type ServerRuntime interface {
 	InvokeUpdateLanguagePackHandler(transportContext TransportContext, req UpdateLanguagePackRequest) StatusResult
 	InvokeDeleteLanguagePackHandler(transportContext TransportContext, req DeleteLanguagePackRequest) StatusResult
 	RegisterTransportConnection(transport Transport, transportContext TransportContext) (*Connection, StatusResult)
+	RefreshToken(transportContext TransportContext, reason string) (st2138.ConnectionStatus, StatusResult)
 	ShutdownTransportConnections(ctx context.Context, transport Transport)
 	DeregisterConnection(connID int)
 	Logger() *slog.Logger
@@ -608,7 +612,8 @@ func (s *server) Logger() *slog.Logger {
 }
 
 // parseToken validates the bearer access token and fills in handlerContext's
-// Token, token expiry, and read/write scopes. handlerContext is left unchanged on error.
+// Token, token expiry, connection identity, and read/write scopes. handlerContext
+// is left unchanged on error.
 func (s *server) parseToken(handlerContext *HandlerContext, accessToken string) StatusResult {
 	accessToken = strings.TrimSpace(accessToken)
 	if strings.HasPrefix(strings.ToLower(accessToken), "bearer ") {
@@ -627,8 +632,15 @@ func (s *server) parseToken(handlerContext *HandlerContext, accessToken string) 
 		return StatusWithCode(StatusCodeUnauthenticated, "invalid access token")
 	}
 
+	identity, err := deriveConnectionIdentity(token)
+	if err != nil {
+		s.serverLogger.Warn("Failed to derive connection identity", "error", err)
+		return StatusWithCode(StatusCodeUnauthenticated, "invalid access token")
+	}
+
 	handlerContext.Token = token
 	handlerContext.tokenExpiry = expiry
+	handlerContext.identity = identity
 	handlerContext.readScopes, handlerContext.writeScopes = extractTokenScopes(token)
 	return StatusOk()
 }
@@ -1428,6 +1440,35 @@ func (s *server) RegisterTransportConnection(transport Transport, transportConte
 		return nil, res
 	}
 	return conn, res
+}
+
+func (s *server) RefreshToken(transportContext TransportContext, reason string) (st2138.ConnectionStatus, StatusResult) {
+
+	if !s.authzEnabled {
+		return st2138.ConnectionStatus{Proto: &protos.ConnectionStatus{Connected: true}}, StatusWithCode(StatusCodeOk, "")
+	}
+
+	handlerContext, res := s.invokeGateFn(transportContext, EndpointRefreshToken, false)
+	if res.IsError() {
+		return st2138.ConnectionStatus{}, res
+	}
+	defer handlerContext.release()
+
+	identity := handlerContext.identity
+	matched := s.connectionQueue.refreshConnections(identity, handlerContext.tokenExpiry, handlerContext)
+
+	handlerContext.Logger().Debug("Token refresh processed", "reason", reason, "identityKind", identity.kind(), "matched", matched)
+
+	if matched == 0 {
+		return st2138.ConnectionStatus{Proto: &protos.ConnectionStatus{Connected: false}}, StatusWithCode(StatusCodeOk, "")
+	}
+
+	var rawExp uint64
+	if exp, err := handlerContext.Token.Claims.GetExpirationTime(); err == nil && exp != nil && exp.Unix() > 0 {
+		rawExp = uint64(exp.Unix())
+	}
+
+	return st2138.ConnectionStatus{Proto: &protos.ConnectionStatus{Connected: true, Exp: rawExp}}, StatusWithCode(StatusCodeOk, "")
 }
 
 // ShutdownTransportConnections allows transports to signal

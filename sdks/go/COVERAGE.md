@@ -56,6 +56,8 @@ bash scripts/run_coverage.sh [OPTIONS]
 Alternatively, you can use Make directly from the `sdks/go` directory:
 
 - `make test` - Run tests without coverage
+- `make integration` - Run the opt-in test suite in `test/integration` over real HTTP/SSE and gRPC (`-tags=integration`; not part of `test`, `race`, or `coverage`)
+- `make integration-race` - Run the same suite under the race detector, `RACE_COUNT` times (default 10)
 - `make coverage` - Run tests and generate `coverage.out` (Go format)
 - `make coverage-html` - Generate HTML coverage report (`coverage.html`)
 - `make coverage-lcov` - Generate LCOV format for Coverage Gutters (`coverage.lcov`)

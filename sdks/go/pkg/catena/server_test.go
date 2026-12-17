@@ -108,6 +108,8 @@ func assertAllEndpointsCovered(t *testing.T, covered []EndpointType, excluded ..
 func makeTestJwtToken(t *testing.T, scopes []string) string {
 	t.Helper()
 	token := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
+		"sub":   "test-user",
+		"azp":   "test-client",
 		"scope": strings.Join(scopes, " "),
 	})
 	signedToken, err := token.SignedString(jwt.UnsafeAllowNoneSignatureType)
@@ -117,9 +119,9 @@ func makeTestJwtToken(t *testing.T, scopes []string) string {
 	return signedToken
 }
 
-const validTestJWT = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJzY29wZSI6InJlYWQgd3JpdGUgYWxsIHN0MjEzODpvcDp3In0."
-const validTestJWTWithoutExecuteCommandScope = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJzY29wZSI6InJlYWQgd3JpdGUgYWxsIn0."
-const validTestJWTWithCfgScope = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJzY29wZSI6InN0MjEzODpjZmcifQ."
+const validTestJWT = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJhenAiOiJ0ZXN0LWNsaWVudCIsInNjb3BlIjoicmVhZCB3cml0ZSBhbGwgc3QyMTM4Om9wOncifQ."
+const validTestJWTWithoutExecuteCommandScope = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJhenAiOiJ0ZXN0LWNsaWVudCIsInNjb3BlIjoicmVhZCB3cml0ZSBhbGwifQ."
+const validTestJWTWithCfgScope = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVzZXIiLCJhenAiOiJ0ZXN0LWNsaWVudCIsInNjb3BlIjoic3QyMTM4OmNmZyJ9."
 
 func newTestServer(t *testing.T, authzEnabled bool) *server {
 	t.Helper()
@@ -222,6 +224,9 @@ func TestServer_ParseToken(t *testing.T) {
 		if ctx.Token.Raw != validTestJWT {
 			t.Errorf("expected token raw value %q, got %q", validTestJWT, ctx.Token.Raw)
 		}
+		if ctx.identity == (connectionIdentity{}) {
+			t.Error("expected connection identity to be derived from the token")
+		}
 		if !ctx.HasReadScope("all") {
 			t.Errorf("expected parsed token read scopes to include all, got %v", ctx.readScopes)
 		}
@@ -264,6 +269,7 @@ func TestServer_ParseToken(t *testing.T) {
 		}{
 			{name: "missing", accessToken: ""},
 			{name: "malformed", accessToken: "not-a-jwt"},
+			{name: "no identity", accessToken: "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzY29wZSI6InN0MjEzODptb24ifQ."}, // valid and scopes but does not carry sid, sub or client id
 		}
 
 		for _, tt := range tests {
@@ -274,8 +280,8 @@ func TestServer_ParseToken(t *testing.T) {
 				if status.Code != StatusCodeUnauthenticated {
 					t.Fatalf("expected UNAUTHENTICATED, got %v", status)
 				}
-				if ctx.Token != nil || ctx.readScopes != nil || ctx.writeScopes != nil {
-					t.Fatalf("expected no token or scopes on parse failure, got %+v", ctx)
+				if ctx.Token != nil || ctx.readScopes != nil || ctx.writeScopes != nil || ctx.identity != (connectionIdentity{}) {
+					t.Fatalf("expected no token, scopes or identity on parse failure, got %+v", ctx)
 				}
 				if len(ctx.Metadata) != 1 || !ctx.authzEnabled {
 					t.Fatalf("expected handler context to be unchanged on parse failure, got %+v", ctx)
@@ -813,8 +819,9 @@ func TestServer_RegisterEndpoint(t *testing.T) {
 	}
 
 	// Every EndpointType must have a Register* path exercised above.
-	// EndpointGetSlots and EndpointConnect are server-driven endpoints with no
-	// per-slot Register* method, so they are explicitly out of scope here.
+	// EndpointGetSlots, EndpointConnect and EndpointRefreshToken are
+	// server-driven endpoints with no per-slot Register* method, so they are
+	// explicitly out of scope here.
 	covered := make([]EndpointType, 0, len(tests))
 	for _, tt := range tests {
 		if tt.notAnEndpoint {
@@ -822,7 +829,7 @@ func TestServer_RegisterEndpoint(t *testing.T) {
 		}
 		covered = append(covered, tt.endpoint)
 	}
-	assertAllEndpointsCovered(t, covered, EndpointGetSlots, EndpointConnect)
+	assertAllEndpointsCovered(t, covered, EndpointGetSlots, EndpointConnect, EndpointRefreshToken)
 
 	for _, tt := range tests {
 		var name string
@@ -2843,6 +2850,13 @@ func TestServer_InvokeEndpointsRouteThroughGate(t *testing.T) {
 				return status
 			},
 		},
+		{
+			endpoint: EndpointRefreshToken,
+			invoke: func(srv *server, handlerCalled *bool) StatusResult {
+				_, status := srv.RefreshToken(invalidContext, "test")
+				return status
+			},
+		},
 	}
 
 	covered := make([]EndpointType, 0, len(tests))
@@ -2929,6 +2943,7 @@ func TestServer_StreamingEndpointsUseShutdownStream(t *testing.T) {
 			},
 		},
 		{endpoint: EndpointConnect},
+		{endpoint: EndpointRefreshToken},
 		{endpoint: EndpointListLanguages},
 		{endpoint: EndpointReadLanguagePack},
 		{endpoint: EndpointCreateLanguagePack},
@@ -3297,6 +3312,18 @@ func TestServer_AuthzDisabledAllowsRequestsWithoutToken(t *testing.T) {
 				return status
 			},
 		},
+		{
+			// authz disabled: RefreshToken returns immediately, with no gate,
+			// access handler or token check, and reports the client as connected.
+			endpoint: EndpointRefreshToken,
+			invoke: func(srv *server, handlerCalled *bool) StatusResult {
+				result, status := srv.RefreshToken(TransportContext{}, "test")
+				if want := (&protos.ConnectionStatus{Connected: true}); !proto.Equal(result.Proto, want) {
+					t.Fatalf("RefreshToken: expected %v, got %v", want, result.Proto)
+				}
+				return status
+			},
+		},
 	}
 
 	endpoints := []EndpointType{}
@@ -3340,6 +3367,7 @@ type stubConnectionQueue struct {
 	setMaxFn        func(max int)
 	registerOwnedFn func(owner any, handlerContext HandlerContext, initialUpdate *protos.PushUpdates) (*Connection, StatusResult)
 	deregisterFn    func(connID int)
+	refreshFn       func(identity connectionIdentity, expiry time.Time, refreshed HandlerContext) int
 	notifyFn        func(update *protos.PushUpdates, scope string)
 	shutdownFn      func(ctx context.Context)
 	shutdownOwnerFn func(ctx context.Context, owner any)
@@ -3369,6 +3397,14 @@ func (s *stubConnectionQueue) deregisterConnection(connID int) {
 	} else {
 		s.tb.Fatalf("deregisterConnection called on stubConnectionQueue without deregisterFn defined")
 	}
+}
+
+func (s *stubConnectionQueue) refreshConnections(identity connectionIdentity, expiry time.Time, refreshed HandlerContext) int {
+	if s.refreshFn != nil {
+		return s.refreshFn(identity, expiry, refreshed)
+	}
+	s.tb.Fatalf("refreshConnections called on stubConnectionQueue without refreshFn defined")
+	return 0
 }
 
 func (s *stubConnectionQueue) notifyUpdate(update *protos.PushUpdates, scope string) {
@@ -3440,6 +3476,8 @@ func TestServer_RegisterTransportConnection_TokenExpiry(t *testing.T) {
 	getTokenString := func(t *testing.T, exp time.Time) string {
 		t.Helper()
 		token := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
+			"sub":   "test-user",
+			"azp":   "test-client",
 			"scope": st2138.ScopeMon,
 			"exp":   float64(exp.Unix()),
 		})
@@ -3585,6 +3623,279 @@ func TestServer_RegisterTransportConnection_Failed(t *testing.T) {
 	if conn != nil {
 		t.Errorf("expected nil connection on registration failure, got %+v", conn)
 	}
+}
+
+func TestServer_RegisterTransportConnection_IdentityDerivationFailed(t *testing.T) {
+	// A valid token that carries no sid, sub or azp/client_id cannot yield a connection identity
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{"scope": st2138.ScopeMon}).
+		SignedString(jwt.UnsafeAllowNoneSignatureType)
+	if err != nil {
+		t.Fatalf("sign token: %v", err)
+	}
+
+	srv := newTestServer(t, true)
+	srv.connectionQueue = &stubConnectionQueue{
+		tb: t,
+		registerOwnedFn: func(any, HandlerContext, *protos.PushUpdates) (*Connection, StatusResult) {
+			t.Error("connection must not be registered when identity derivation fails")
+			return nil, StatusResult{Code: StatusCodeOk}
+		},
+	}
+
+	conn, status := srv.RegisterTransportConnection(nil, TransportContext{AccessToken: signed})
+
+	if status.Code != StatusCodeUnauthenticated {
+		t.Errorf("expected StatusCodeUnauthenticated, got %v", status.Code)
+	}
+	if conn != nil {
+		t.Errorf("expected nil connection, got %+v", conn)
+	}
+}
+
+func TestServer_RefreshToken(t *testing.T) {
+	type refreshEnv struct {
+		srv *server
+		cq  *connectionQueue
+	}
+
+	// newEnv returns an authorization-enabled server over a real connection
+	// queue with the background sweeper off.
+	newEnv := func(t *testing.T, leeway time.Duration) *refreshEnv {
+		t.Helper()
+
+		built, err := NewServer(ServerOptions{
+			AuthzEnabled: true,
+			JwtOptions: JwtValidationOptions{
+				InsecureSkipSignatureValidation: true,
+				Leeway:                          leeway,
+			},
+		})
+
+		if err != nil {
+			t.Fatalf("NewServer: %v", err)
+		}
+
+		srv := built.(*server)
+		t.Cleanup(srv.ctxCancel)
+
+		cq := newConnectionQueueWithOptions(100, nil, withExpirySweepInterval(0), withExpiryGracePeriod(time.Second)).(*connectionQueue)
+		stopQueueOnCleanup(t, cq)
+		srv.connectionQueue = cq
+
+		return &refreshEnv{srv: srv, cq: cq}
+	}
+
+	// connect opens a connection with the given token, as a transport's Connect does.
+	connect := func(t *testing.T, env *refreshEnv, token string) *Connection {
+		t.Helper()
+
+		conn, status := env.srv.RegisterTransportConnection(nil, TransportContext{AccessToken: token})
+		if !status.IsOk() || conn == nil {
+			t.Fatalf("RegisterTransportConnection: conn=%v status=%+v", conn, status)
+		}
+
+		t.Cleanup(func() { env.srv.DeregisterConnection(conn.ID) })
+		return conn
+	}
+
+	// userClaims builds claims for a "sub + azp" identity.
+	userClaims := func(sub string, exp time.Time) jwt.MapClaims {
+		return jwt.MapClaims{"sub": sub, "azp": "test-client", "scope": st2138.ScopeMon, "exp": float64(exp.Unix())}
+	}
+
+	sign := func(t *testing.T, claims jwt.MapClaims) string {
+		t.Helper()
+
+		signed, err := jwt.NewWithClaims(jwt.SigningMethodNone, claims).SignedString(jwt.UnsafeAllowNoneSignatureType)
+
+		if err != nil {
+			t.Fatalf("sign token: %v", err)
+		}
+
+		return signed
+	}
+
+	// forbiddenQueue returns a queue that fails the test if refreshConnections is
+	// reached, proving a rejected request never gets that far.
+	forbiddenQueue := func(t *testing.T) *stubConnectionQueue {
+		return &stubConnectionQueue{
+			tb: t,
+			refreshFn: func(connectionIdentity, time.Time, HandlerContext) int {
+				t.Error("refreshConnections must not be called for a rejected request")
+				return 0
+			},
+		}
+	}
+
+	t.Run("authz disabled returns connected without checking the token", func(t *testing.T) {
+		srv := newTestServer(t, false)
+
+		result, status := srv.RefreshToken(TransportContext{AccessToken: ""}, "test")
+		if !status.IsOk() {
+			t.Fatalf("status = %+v, want OK", status)
+		}
+		if want := (&protos.ConnectionStatus{Connected: true}); !proto.Equal(result.Proto, want) {
+			t.Fatalf("result = %v, want %v", result.Proto, want)
+		}
+	})
+
+	t.Run("gate rejection returns its status", func(t *testing.T) {
+		env := newEnv(t, 0)
+		env.srv.connectionQueue = forbiddenQueue(t)
+		env.srv.RegisterAccessHandler(func(EndpointType, HandlerContext) bool { return false })
+
+		result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, userClaims("alice", time.Now().Add(time.Hour)))}, "test")
+
+		if status.Code != StatusCodePermissionDenied {
+			t.Fatalf("status.Code = %v (%s), want PermissionDenied", status.Code, status.Error)
+		}
+		if result.Proto != nil {
+			t.Fatalf("result = %v, want no proto", result.Proto)
+		}
+	})
+
+	t.Run("identity derivation failure returns Unauthenticated", func(t *testing.T) {
+		env := newEnv(t, 0)
+		env.srv.connectionQueue = forbiddenQueue(t)
+
+		// a valid, unexpired token with a read scope but no sid, sub or client id
+		token := sign(t, jwt.MapClaims{"scope": st2138.ScopeMon, "exp": float64(time.Now().Add(time.Hour).Unix())})
+		result, status := env.srv.RefreshToken(TransportContext{AccessToken: token}, "test")
+
+		if status.Code != StatusCodeUnauthenticated {
+			t.Fatalf("status.Code = %v (%s), want Unauthenticated", status.Code, status.Error)
+		}
+		if result.Proto != nil {
+			t.Fatalf("result = %v, want no proto", result.Proto)
+		}
+	})
+
+	t.Run("success returns the raw exp claim and stores it with the leeway", func(t *testing.T) {
+		const leeway = 30 * time.Second
+		env := newEnv(t, leeway)
+		exp := time.Now().Add(time.Hour).Truncate(time.Second)
+
+		conn := connect(t, env, sign(t, userClaims("alice", exp.Add(-time.Minute))))
+
+		result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, userClaims("alice", exp))}, "test")
+		if !status.IsOk() {
+			t.Fatalf("status = %+v, want OK", status)
+		}
+
+		if want := (&protos.ConnectionStatus{Connected: true, Exp: uint64(exp.Unix())}); !proto.Equal(result.Proto, want) {
+			t.Fatalf("result = %v, want %v", result.Proto, want)
+		}
+
+		// The connection keeps the same effective expiry Connect would have stored.
+		if got, want := env.cq.getConnectionExpiry(conn), exp.Add(leeway); !got.Equal(want) {
+			t.Fatalf("stored expiry = %v, want exp plus leeway %v", got, want)
+		}
+	})
+
+	// Each subtest registers a connection with one token and refreshes with
+	// another whose identity differs. The refresh must report not connected and
+	// leave the connection alone.
+	t.Run("never extends a connection of another identity", func(t *testing.T) {
+		t.Run("another session of the same sub", func(t *testing.T) {
+			env := newEnv(t, 0)
+			originalExp := time.Now().Add(time.Minute).Truncate(time.Second)
+
+			conn := connect(t, env, sign(t, jwt.MapClaims{
+				"sid": "session-1", "sub": "alice", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Unix()),
+			}))
+
+			result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, jwt.MapClaims{
+				"sid": "session-2", "sub": "alice", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Add(time.Hour).Unix()),
+			})}, "test")
+
+			if !status.IsOk() {
+				t.Fatalf("status = %+v, want OK", status)
+			}
+			if want := (&protos.ConnectionStatus{Connected: false}); !proto.Equal(result.Proto, want) {
+				t.Fatalf("result = %v, want %v", result.Proto, want)
+			}
+			if got := env.cq.getConnectionExpiry(conn); !got.Equal(originalExp) {
+				t.Fatalf("stored expiry = %v, want unchanged %v", got, originalExp)
+			}
+		})
+
+		t.Run("another client of the same sub", func(t *testing.T) {
+			env := newEnv(t, 0)
+			originalExp := time.Now().Add(time.Minute).Truncate(time.Second)
+
+			conn := connect(t, env, sign(t, jwt.MapClaims{
+				"sub": "alice", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Unix()),
+			}))
+
+			result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, jwt.MapClaims{
+				"sub": "alice", "azp": "client-2",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Add(time.Hour).Unix()),
+			})}, "test")
+
+			if !status.IsOk() {
+				t.Fatalf("status = %+v, want OK", status)
+			}
+			if want := (&protos.ConnectionStatus{Connected: false}); !proto.Equal(result.Proto, want) {
+				t.Fatalf("result = %v, want %v", result.Proto, want)
+			}
+			if got := env.cq.getConnectionExpiry(conn); !got.Equal(originalExp) {
+				t.Fatalf("stored expiry = %v, want unchanged %v", got, originalExp)
+			}
+		})
+
+		t.Run("another sub of the same client", func(t *testing.T) {
+			env := newEnv(t, 0)
+			originalExp := time.Now().Add(time.Minute).Truncate(time.Second)
+
+			conn := connect(t, env, sign(t, jwt.MapClaims{
+				"sub": "alice", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Unix()),
+			}))
+
+			result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, jwt.MapClaims{
+				"sub": "bob", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Add(time.Hour).Unix()),
+			})}, "test")
+
+			if !status.IsOk() {
+				t.Fatalf("status = %+v, want OK", status)
+			}
+			if want := (&protos.ConnectionStatus{Connected: false}); !proto.Equal(result.Proto, want) {
+				t.Fatalf("result = %v, want %v", result.Proto, want)
+			}
+			if got := env.cq.getConnectionExpiry(conn); !got.Equal(originalExp) {
+				t.Fatalf("stored expiry = %v, want unchanged %v", got, originalExp)
+			}
+		})
+
+		t.Run("sid token against a sub and client id connection", func(t *testing.T) {
+			env := newEnv(t, 0)
+			originalExp := time.Now().Add(time.Minute).Truncate(time.Second)
+
+			conn := connect(t, env, sign(t, jwt.MapClaims{
+				"sub": "alice", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Unix()),
+			}))
+
+			result, status := env.srv.RefreshToken(TransportContext{AccessToken: sign(t, jwt.MapClaims{
+				"sid": "session-1", "sub": "alice", "azp": "client-1",
+				"scope": st2138.ScopeMon, "exp": float64(originalExp.Add(time.Hour).Unix()),
+			})}, "test")
+
+			if !status.IsOk() {
+				t.Fatalf("status = %+v, want OK", status)
+			}
+			if want := (&protos.ConnectionStatus{Connected: false}); !proto.Equal(result.Proto, want) {
+				t.Fatalf("result = %v, want %v", result.Proto, want)
+			}
+			if got := env.cq.getConnectionExpiry(conn); !got.Equal(originalExp) {
+				t.Fatalf("stored expiry = %v, want unchanged %v", got, originalExp)
+			}
+		})
+	})
 }
 
 func TestServer_SetMaxConnections_Passthrough(t *testing.T) {

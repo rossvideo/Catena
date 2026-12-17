@@ -50,6 +50,7 @@
           "editor.formatOnSave": true
         },
         "go.formatTool": "gofmt",
+        "go.buildTags": "integration",
         "coverage-gutters.coverageFileNames": [
           "coverage/go_coverage.lcov",
           "coverage/lcov.info"

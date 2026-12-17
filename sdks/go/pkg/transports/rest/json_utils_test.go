@@ -1175,6 +1175,31 @@ func TestMarshalAssetJSON_Nil(t *testing.T) {
 	}
 }
 
+func TestMarshalConnectionStatusJSON(t *testing.T) {
+	assertJSON := func(t *testing.T, status *protos.ConnectionStatus, want string) {
+		t.Helper()
+		got, err := MarshalConnectionStatusJSON(status)
+		if err != nil {
+			t.Fatalf("MarshalConnectionStatusJSON error: %v", err)
+		}
+		if string(got) != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+
+	t.Run("not connected keeps connected and exp", func(t *testing.T) {
+		assertJSON(t, &protos.ConnectionStatus{}, `{"connected":false,"exp":0}`)
+	})
+
+	t.Run("exp is a number", func(t *testing.T) {
+		assertJSON(t, &protos.ConnectionStatus{Connected: true, Exp: 1717641600}, `{"connected":true,"exp":1717641600}`)
+	})
+
+	t.Run("nil status", func(t *testing.T) {
+		assertJSON(t, nil, "")
+	})
+}
+
 func TestReadAssetRequestJSON_Valid(t *testing.T) {
 	body := `{"cachable":true,"payload":{"payload_encoding":"UNCOMPRESSED","payload":"ZmFrZSBpbWFnZQ=="}}`
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))

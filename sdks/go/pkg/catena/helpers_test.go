@@ -39,6 +39,7 @@ package catena
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -81,5 +82,40 @@ func assertContextNotDone(t *testing.T, ctx context.Context) {
 	case <-ctx.Done():
 		t.Fatalf("expected context to not be done, but it was (err %v)", ctx.Err())
 	default:
+	}
+}
+
+// runConcurrently releases every function at the same moment and waits for all of them,
+// failing the test if they have not all returned within 2 seconds.
+func runConcurrently(t *testing.T, funcs ...func()) {
+	t.Helper()
+
+	var ready, done sync.WaitGroup
+	start := make(chan struct{})
+	ready.Add(len(funcs))
+	done.Add(len(funcs))
+
+	for _, fn := range funcs {
+		go func(fn func()) {
+			defer done.Done()
+			ready.Done()
+			<-start
+			fn()
+		}(fn)
+	}
+
+	ready.Wait()
+	close(start)
+
+	finished := make(chan struct{})
+	go func() {
+		done.Wait()
+		close(finished)
+	}()
+
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("concurrent functions did not return")
 	}
 }
