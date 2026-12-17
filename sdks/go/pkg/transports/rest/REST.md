@@ -144,8 +144,9 @@ Mid-stream errors (`SseError`):
 
 Device routes:
 
-- The unary route aggregates the handler's `DeviceComponent` chunks back into
-  one complete device JSON body: a `device` chunk is the base, and later
+- The unary route aggregates the device and components the handler sends
+  through its `catena.DeviceStream` (carried as `DeviceComponent` chunks) back
+  into one complete device JSON body: the `device` chunk is the base, and later
   `param` / `shared_constraint` / `menu` / `command` / `language_pack` chunks
   are merged into the corresponding device maps. A success with no chunks is
   reported as an internal error.

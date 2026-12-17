@@ -205,3 +205,17 @@ bool catena::readTimestamp(std::string& value, long& dest) {
     }
     return false;
 }
+
+std::string catena::withLeadingSlash(const std::string& oid) {
+    if (oid.empty() || oid.front() == '/') {
+        return oid;
+    }
+    return "/" + oid;
+}
+
+std::string catena::withoutLeadingSlash(const std::string& oid) {
+    if (!oid.empty() && oid.front() == '/') {
+        return oid.substr(1);
+    }
+    return oid;
+}

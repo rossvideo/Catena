@@ -93,7 +93,7 @@ func TestDeviceComponentsForRequest(t *testing.T) {
 	t.Run("FullDecomposition", func(t *testing.T) {
 		device := componentTestDevice()
 		stream := &sliceStream[st2138.DeviceComponent]{}
-		res := DeviceComponentsForRequest(device, stream)
+		res := DeviceComponentsForRequest(device, &deviceStream{inner: stream})
 		if res.Code != StatusCodeOk {
 			t.Fatalf("expected OK, got %v", res)
 		}
@@ -147,7 +147,7 @@ func TestDeviceComponentsForRequest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewDevice(1).Build() failed: %v", err)
 		}
-		res := DeviceComponentsForRequest(&device, stream)
+		res := DeviceComponentsForRequest(&device, &deviceStream{inner: stream})
 		if res.Code != StatusCodeOk {
 			t.Fatalf("expected OK, got %v", res)
 		}
@@ -157,7 +157,7 @@ func TestDeviceComponentsForRequest(t *testing.T) {
 	t.Run("NilDevice", func(t *testing.T) {
 		for _, device := range []*st2138.Device{nil, {}} {
 			stream := &sliceStream[st2138.DeviceComponent]{}
-			res := DeviceComponentsForRequest(device, stream)
+			res := DeviceComponentsForRequest(device, &deviceStream{inner: stream})
 			if res.Code != StatusCodeInternal {
 				t.Fatalf("expected INTERNAL, got %v", res)
 			}
@@ -185,7 +185,7 @@ func TestDeviceComponentsForRequest(t *testing.T) {
 		}
 
 		stream := &sliceStream[st2138.DeviceComponent]{}
-		res := DeviceComponentsForRequest(&device, stream)
+		res := DeviceComponentsForRequest(&device, &deviceStream{inner: stream})
 		if res.Code != StatusCodeOk {
 			t.Fatalf("expected OK, got %v", res)
 		}
@@ -198,7 +198,7 @@ func TestDeviceComponentsForRequest(t *testing.T) {
 		// exercised.
 		for failAfter := range expectedComponents {
 			stream := &sliceStream[st2138.DeviceComponent]{Err: errors.New("boom"), FailAfter: failAfter}
-			res := DeviceComponentsForRequest(componentTestDevice(), stream)
+			res := DeviceComponentsForRequest(componentTestDevice(), &deviceStream{inner: stream})
 			if res.Code != StatusCodeInternal {
 				t.Fatalf("FailAfter %d: expected INTERNAL from a failed Send, got %v", failAfter, res)
 			}

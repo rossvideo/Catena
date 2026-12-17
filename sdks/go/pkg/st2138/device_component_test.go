@@ -29,7 +29,7 @@
  */
 
 /**
- * @brief Tests for DeviceComponent chunk constructors.
+ * @brief Tests for Component types and their DeviceComponent / ComponentResponse conversions.
  * @file device_component_test.go
  * @copyright Copyright © 2026 Ross Video Ltd
  */
@@ -42,12 +42,12 @@ import (
 	"github.com/rossvideo/catena/sdks/go/pkg/protos"
 )
 
-func TestComponentDevice(t *testing.T) {
+func TestDeviceComponentOfDevice(t *testing.T) {
 	device, err := NewDevice(3).Build()
 	if err != nil {
 		t.Fatalf("NewDevice(3).Build() failed: %v", err)
 	}
-	chunk := ComponentDevice(&device)
+	chunk := DeviceComponentOfDevice(device)
 
 	got := chunk.Proto.GetDevice()
 	if got != device.Proto {
@@ -58,137 +58,215 @@ func TestComponentDevice(t *testing.T) {
 	}
 }
 
-func TestComponentDevice_Nil(t *testing.T) {
-	chunk := ComponentDevice(nil)
-	if _, ok := chunk.Proto.GetKind().(*protos.DeviceComponent_Device); !ok {
-		t.Errorf("expected a Device-kind chunk, got %v", chunk.Proto.GetKind())
-	}
-	if chunk.Proto.GetDevice() != nil {
-		t.Errorf("expected nil device, got %v", chunk.Proto.GetDevice())
+func TestDeviceComponentOfDevice_NilProto(t *testing.T) {
+	chunk := DeviceComponentOfDevice(Device{})
+	if chunk.Proto != nil {
+		t.Errorf("expected nil proto, got %v", chunk.Proto)
 	}
 }
 
-func TestComponentParam(t *testing.T) {
+// componentCase describes one Component and what both of its wire forms must
+// carry: the oid (or language code) and the exact payload proto pointer.
+type componentCase struct {
+	name      string
+	component Component
+	kind      ComponentKind
+	oid       string
+	payload   any
+}
+
+// fromDevice extracts the oid and payload from a DeviceComponent.
+func fromDevice(c *protos.DeviceComponent) (ComponentKind, string, any) {
+	switch c.GetKind().(type) {
+	case *protos.DeviceComponent_Param:
+		return ComponentKindParam, c.GetParam().GetOid(), c.GetParam().GetParam()
+	case *protos.DeviceComponent_SharedConstraint:
+		return ComponentKindConstraint, c.GetSharedConstraint().GetOid(), c.GetSharedConstraint().GetConstraint()
+	case *protos.DeviceComponent_Menu:
+		return ComponentKindMenu, c.GetMenu().GetOid(), c.GetMenu().GetMenu()
+	case *protos.DeviceComponent_Command:
+		return ComponentKindCommand, c.GetCommand().GetOid(), c.GetCommand().GetCommand()
+	case *protos.DeviceComponent_LanguagePack:
+		return ComponentKindLanguagePack, c.GetLanguagePack().GetLanguage(), c.GetLanguagePack().GetLanguagePack()
+	default:
+		return ComponentKindUnused, "", nil
+	}
+}
+
+// fromResponse extracts the oid and payload from a ComponentResponse.
+func fromResponse(c *protos.ComponentResponse) (ComponentKind, string, any) {
+	switch c.GetKind().(type) {
+	case *protos.ComponentResponse_Param:
+		return ComponentKindParam, c.GetParam().GetOid(), c.GetParam().GetParam()
+	case *protos.ComponentResponse_SharedConstraint:
+		return ComponentKindConstraint, c.GetSharedConstraint().GetOid(), c.GetSharedConstraint().GetConstraint()
+	case *protos.ComponentResponse_Menu:
+		return ComponentKindMenu, c.GetMenu().GetOid(), c.GetMenu().GetMenu()
+	case *protos.ComponentResponse_Command:
+		return ComponentKindCommand, c.GetCommand().GetOid(), c.GetCommand().GetCommand()
+	case *protos.ComponentResponse_LanguagePack:
+		return ComponentKindLanguagePack, c.GetLanguagePack().GetLanguage(), c.GetLanguagePack().GetLanguagePack()
+	default:
+		return ComponentKindUnused, "", nil
+	}
+}
+
+// componentCases returns a list of valid Component cases for testing.
+func componentCases(t *testing.T) []componentCase {
+	t.Helper()
 	param, err := NewParamInt32(42).Build()
 	if err != nil {
 		t.Fatalf("NewParamInt32(42).Build() failed: %v", err)
 	}
-	chunk := ComponentParam("brightness", &param)
-
-	component := chunk.Proto.GetParam()
-	if component.GetOid() != "brightness" {
-		t.Errorf("expected oid 'brightness', got %q", component.GetOid())
-	}
-	if component.GetParam() != param.Proto {
-		t.Errorf("expected the chunk to reference the param's proto, got %v", component.GetParam())
-	}
-}
-
-func TestComponentConstraint(t *testing.T) {
 	constraint, err := NewConstraintInt32Range(0, 100, 1).Build()
 	if err != nil {
 		t.Fatalf("NewConstraintInt32Range(0, 100, 1).Build() failed: %v", err)
 	}
-	chunk := ComponentConstraint("range", &constraint)
-
-	component := chunk.Proto.GetSharedConstraint()
-	if component.GetOid() != "range" {
-		t.Errorf("expected oid 'range', got %q", component.GetOid())
-	}
-	if component.GetConstraint() != constraint.Proto {
-		t.Errorf("expected the chunk to reference the constraint's proto, got %v", component.GetConstraint())
-	}
-}
-
-func TestComponentMenu(t *testing.T) {
 	menu, err := NewMenu().WithParamOids("brightness").Build()
 	if err != nil {
 		t.Fatalf("NewMenu().WithParamOids('brightness').Build() failed: %v", err)
 	}
-	chunk := ComponentMenu("status/main", &menu)
-
-	component := chunk.Proto.GetMenu()
-	if component.GetOid() != "status/main" {
-		t.Errorf("expected oid 'status/main', got %q", component.GetOid())
-	}
-	if component.GetMenu() != menu.Proto {
-		t.Errorf("expected the chunk to reference the menu's proto, got %v", component.GetMenu())
-	}
-}
-
-func TestComponentCommand(t *testing.T) {
 	command, err := NewParamEmpty().Build()
 	if err != nil {
 		t.Fatalf("NewParamEmpty().Build() failed: %v", err)
 	}
-	chunk := ComponentCommand("reset", &command)
+	pack := &protos.LanguagePack{Name: "English", Words: map[string]string{"greeting": "Hello"}}
 
-	component := chunk.Proto.GetCommand()
-	if component.GetOid() != "reset" {
-		t.Errorf("expected oid 'reset', got %q", component.GetOid())
-	}
-	if component.GetCommand() != command.Proto {
-		t.Errorf("expected the chunk to reference the command's proto, got %v", component.GetCommand())
+	return []componentCase{
+		{
+			name:      "param",
+			component: ParamComponent{Oid: "brightness", Param: param},
+			kind:      ComponentKindParam,
+			oid:       "brightness",
+			payload:   param.Proto,
+		},
+		{
+			name:      "constraint",
+			component: ConstraintComponent{Oid: "range", Constraint: constraint},
+			kind:      ComponentKindConstraint,
+			oid:       "range",
+			payload:   constraint.Proto,
+		},
+		{
+			name:      "menu",
+			component: MenuComponent{Oid: "status/main", Menu: menu},
+			kind:      ComponentKindMenu,
+			oid:       "status/main",
+			payload:   menu.Proto,
+		},
+		{
+			name:      "command",
+			component: CommandComponent{Oid: "reset", Command: command},
+			kind:      ComponentKindCommand,
+			oid:       "reset",
+			payload:   command.Proto,
+		},
+		{
+			name:      "language pack",
+			component: LanguagePackComponent{Language: "en", Pack: pack},
+			kind:      ComponentKindLanguagePack,
+			oid:       "en",
+			payload:   pack,
+		},
 	}
 }
 
-func TestComponentLanguagePack(t *testing.T) {
-	chunk := ComponentLanguagePack("en", "English", map[string]string{"greeting": "Hello"})
-
-	component := chunk.Proto.GetLanguagePack()
-	if component.GetLanguage() != "en" {
-		t.Errorf("expected language 'en', got %q", component.GetLanguage())
-	}
-	pack := component.GetLanguagePack()
-	if pack.GetName() != "English" {
-		t.Errorf("expected pack name 'English', got %q", pack.GetName())
-	}
-	if pack.GetWords()["greeting"] != "Hello" {
-		t.Errorf("expected greeting 'Hello', got %q", pack.GetWords()["greeting"])
+func TestComponent_Kind(t *testing.T) {
+	for _, tc := range componentCases(t) {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.component.Kind(); got != tc.kind {
+				t.Errorf("Kind() = %v, want %v", got, tc.kind)
+			}
+		})
 	}
 }
 
-func TestComponentResponseConstructors(t *testing.T) {
-	param, err := NewParamInt32(42).Build()
-	if err != nil {
-		t.Fatalf("NewParamInt32(42).Build() failed: %v", err)
+func TestDeviceComponentOf(t *testing.T) {
+	for _, tc := range componentCases(t) {
+		t.Run(tc.name, func(t *testing.T) {
+			kind, oid, payload := fromDevice(DeviceComponentOf(tc.component).Proto)
+			if kind != tc.kind {
+				t.Fatalf("DeviceComponentOf(%T) produced the wrong kind, got %v, want %v", tc.component, kind, tc.kind)
+			}
+			if oid != tc.oid {
+				t.Errorf("oid = %q, want %q", oid, tc.oid)
+			}
+			if payload != tc.payload {
+				t.Errorf("expected the chunk to reference the component's proto, got %v", payload)
+			}
+		})
 	}
-	paramResp := ComponentResponseParam("brightness", &param)
-	if got := paramResp.Proto.GetParam(); got.GetOid() != "brightness" || got.GetParam() != param.Proto {
-		t.Errorf("param response = %+v", got)
-	}
+}
 
-	constraint, err := NewConstraintInt32Range(0, 100, 1).Build()
-	if err != nil {
-		t.Fatalf("NewConstraintInt32Range(0, 100, 1).Build() failed: %v", err)
+func TestDeviceComponentOf_NilComponent(t *testing.T) {
+	chunk := DeviceComponentOf(nil)
+	if chunk.Proto != nil {
+		t.Errorf("expected nil proto, got %v", chunk.Proto)
 	}
-	constraintResp := ComponentResponseConstraint("range", &constraint)
-	if got := constraintResp.Proto.GetSharedConstraint(); got.GetOid() != "range" || got.GetConstraint() != constraint.Proto {
-		t.Errorf("constraint response = %+v", got)
-	}
+}
 
-	menu, err := NewMenu().WithParamOids("brightness").Build()
-	if err != nil {
-		t.Fatalf("NewMenu().WithParamOids('brightness').Build() failed: %v", err)
+func TestComponentResponseOf(t *testing.T) {
+	for _, tc := range componentCases(t) {
+		t.Run(tc.name, func(t *testing.T) {
+			kind, oid, payload := fromResponse(ComponentResponseOf(tc.component).Proto)
+			if kind != tc.kind {
+				t.Fatalf("ComponentResponseOf(%T) produced the wrong kind, got %v, want %v", tc.component, kind, tc.kind)
+			}
+			if oid != tc.oid {
+				t.Errorf("oid = %q, want %q", oid, tc.oid)
+			}
+			if payload != tc.payload {
+				t.Errorf("expected the response to reference the component's proto, got %v", payload)
+			}
+		})
 	}
-	menuResp := ComponentResponseMenu("status/main", &menu)
-	if got := menuResp.Proto.GetMenu(); got.GetOid() != "status/main" || got.GetMenu() != menu.Proto {
-		t.Errorf("menu response = %+v", got)
-	}
+}
 
-	command, err := NewParamEmpty().Build()
-	if err != nil {
-		t.Fatalf("NewParamEmpty().Build() failed: %v", err)
+func TestComponentResponseOf_NilComponent(t *testing.T) {
+	chunk := ComponentResponseOf(nil)
+	if chunk.Proto != nil {
+		t.Errorf("expected nil proto, got %v", chunk.Proto)
 	}
-	commandResp := ComponentResponseCommand("reset", &command)
-	if got := commandResp.Proto.GetCommand(); got.GetOid() != "reset" || got.GetCommand() != command.Proto {
-		t.Errorf("command response = %+v", got)
-	}
+}
 
-	packResp := ComponentResponseLanguagePack("en", "English", map[string]string{"greeting": "Hello"})
-	pack := packResp.Proto.GetLanguagePack()
-	if pack.GetLanguage() != "en" || pack.GetLanguagePack().GetName() != "English" || pack.GetLanguagePack().GetWords()["greeting"] != "Hello" {
-		t.Errorf("language pack response = %+v", pack)
+func TestComponent_NilProtoPayload(t *testing.T) {
+	for _, c := range []Component{
+		ParamComponent{Oid: "a"},
+		ConstraintComponent{Oid: "a"},
+		MenuComponent{Oid: "g/m"},
+		CommandComponent{Oid: "a"},
+		LanguagePackComponent{Language: "en"},
+	} {
+		if DeviceComponentOf(c).Proto != nil {
+			t.Errorf("DeviceComponentOf(%T) with nil payload is not empty", c)
+		}
+		if ComponentResponseOf(c).Proto != nil {
+			t.Errorf("ComponentResponseOf(%T) with nil payload is not empty", c)
+		}
+	}
+}
+
+// typed-nil pointers should be treated as nil components and return empty DeviceComponent / ComponentResponse chunks.
+func TestComponent_NilComponent(t *testing.T) {
+	var testCases = []struct {
+		name      string
+		component Component
+	}{
+		{"ParamComponent", (*ParamComponent)(nil)},
+		{"ConstraintComponent", (*ConstraintComponent)(nil)},
+		{"MenuComponent", (*MenuComponent)(nil)},
+		{"CommandComponent", (*CommandComponent)(nil)},
+		{"LanguagePackComponent", (*LanguagePackComponent)(nil)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if DeviceComponentOf(tc.component).Proto != nil {
+				t.Errorf("DeviceComponentOf(%T) is not empty", tc.component)
+			}
+			if ComponentResponseOf(tc.component).Proto != nil {
+				t.Errorf("ComponentResponseOf(%T) is not empty", tc.component)
+			}
+		})
 	}
 }
 
@@ -276,7 +354,7 @@ func TestDeviceComponent_Wire(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewDevice(1).Build() failed: %v", err)
 	}
-	chunk := ComponentDevice(&device)
+	chunk := DeviceComponentOfDevice(device)
 	wire := chunk.Wire()
 	if wire != chunk.Proto {
 		t.Errorf("expected Wire() to return the underlying proto, got %v", wire)

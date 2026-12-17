@@ -44,10 +44,10 @@ import (
 
 // DeviceComponent wraps protos.DeviceComponent, one chunk of a streamed
 // DeviceRequest response. A small device model is typically sent as a single
-// ComponentDevice chunk; a large one may be broken into a ComponentDevice
-// skeleton followed by ComponentParam / ComponentConstraint / ComponentMenu /
-// ComponentCommand / ComponentLanguagePack chunks that fill in the pieces.
-// Proto is the underlying proto message; it may be read or replaced directly.
+// Device chunk; a large one may be broken into a Device skeleton followed by
+// Component chunks that fill in the pieces. Build one with DeviceComponentOf
+// or DeviceComponentOfDevice. Proto is the underlying proto message; it may be
+// read or replaced directly.
 type DeviceComponent struct {
 	Proto *protos.DeviceComponent
 }
@@ -96,176 +96,225 @@ func (ck ComponentKind) String() string {
 	return protos.GetComponentPayload_ComponentKind(ck).String()
 }
 
-// ComponentDevice wraps a whole device model (or the top-level skeleton of
-// one) as a DeviceComponent chunk. The device's proto is referenced, not
-// copied, so it must not be mutated after being sent.
-func ComponentDevice(device *Device) DeviceComponent {
-	var protoDevice *protos.Device
-	if device != nil {
-		protoDevice = device.Proto
-	}
-	return DeviceComponent{
-		Proto: &protos.DeviceComponent{
-			Kind: &protos.DeviceComponent_Device{Device: protoDevice},
-		},
-	}
-}
-
-// ComponentParam wraps one parameter descriptor as a DeviceComponent chunk.
-// oid locates the param within device["params"] (RFC 6901 JSON pointer, e.g.
-// "monitor" or "monitor/eq").
-func ComponentParam(oid string, param *Param) DeviceComponent {
-	return DeviceComponent{
-		Proto: &protos.DeviceComponent{
-			Kind: &protos.DeviceComponent_Param{Param: componentParam(oid, param)},
-		},
-	}
-}
-
-// ComponentConstraint wraps one shared constraint as a DeviceComponent chunk.
-// oid is relative to the device's top-level constraints object.
-func ComponentConstraint(oid string, constraint *Constraint) DeviceComponent {
-	return DeviceComponent{
-		Proto: &protos.DeviceComponent{
-			Kind: &protos.DeviceComponent_SharedConstraint{SharedConstraint: componentConstraint(oid, constraint)},
-		},
-	}
-}
-
-// ComponentMenu wraps one menu as a DeviceComponent chunk. oid identifies the
-// menu relative to the device's top-level menu-groups object as
-// "menu-group-name/menu-name", e.g. "status/vendor_info".
-func ComponentMenu(oid string, menu *Menu) DeviceComponent {
-	return DeviceComponent{
-		Proto: &protos.DeviceComponent{
-			Kind: &protos.DeviceComponent_Menu{Menu: componentMenu(oid, menu)},
-		},
-	}
-}
-
-// ComponentCommand wraps one command descriptor as a DeviceComponent chunk.
-// oid locates the command within device["commands"].
-func ComponentCommand(oid string, command *Param) DeviceComponent {
-	return DeviceComponent{
-		Proto: &protos.DeviceComponent{
-			Kind: &protos.DeviceComponent_Command{Command: componentCommand(oid, command)},
-		},
-	}
-}
-
-// ComponentLanguagePack wraps one language pack as a DeviceComponent chunk.
-// language is the language code that identifies the pack (e.g. "en"), name is
-// the pack's display name (e.g. "Global Spanish"), and words maps word keys to
-// display strings. The words map is referenced, not copied.
-func ComponentLanguagePack(language, name string, words map[string]string) DeviceComponent {
-	return DeviceComponent{
-		Proto: &protos.DeviceComponent{
-			Kind: &protos.DeviceComponent_LanguagePack{LanguagePack: componentLanguagePack(language, name, words)},
-		},
-	}
-}
-
 // ComponentResponse wraps protos.ComponentResponse, the unary GetComponent
 // result. It is the addressable subset of DeviceComponent: a param, shared
-// constraint, menu, command, or language pack. Proto is the underlying proto
-// message; it may be read or replaced directly.
+// constraint, menu, command, or language pack. Build one with
+// ComponentResponseOf. Proto is the underlying proto message; it may be read
+// or replaced directly.
 type ComponentResponse struct {
 	Proto *protos.ComponentResponse
 }
 
-// ComponentResponseParam wraps one parameter descriptor as a ComponentResponse.
-// oid locates the param within device["params"].
-func ComponentResponseParam(oid string, param *Param) ComponentResponse {
-	return ComponentResponse{
-		Proto: &protos.ComponentResponse{
-			Kind: &protos.ComponentResponse_Param{Param: componentParam(oid, param)},
+// Component is one addressable piece of a device model: a ParamComponent,
+// ConstraintComponent, MenuComponent, CommandComponent, or
+// LanguagePackComponent. It is what a GetComponent handler returns and what a
+// GetDevice handler streams after the device.
+type Component interface {
+	// Kind reports which ComponentKind the component is.
+	Kind() ComponentKind
+	deviceComponent() *protos.DeviceComponent
+	componentResponse() *protos.ComponentResponse
+}
+
+// ParamComponent is one parameter descriptor. Oid locates the param within
+// device["params"] (e.g. "monitor" or "monitor/eq").
+type ParamComponent struct {
+	Oid   string
+	Param Param
+}
+
+// ConstraintComponent is one shared constraint. Oid is relative to the
+// device's top-level constraints object.
+type ConstraintComponent struct {
+	Oid        string
+	Constraint Constraint
+}
+
+// MenuComponent is one menu. Oid identifies the menu relative to the device's
+// top-level menu-groups object as "menu-group-name/menu-name", e.g.
+// "status/vendor_info".
+type MenuComponent struct {
+	Oid  string
+	Menu Menu
+}
+
+// CommandComponent is one command descriptor. Oid locates the command within
+// device["commands"].
+type CommandComponent struct {
+	Oid     string
+	Command Param
+}
+
+// LanguagePackComponent is one language pack. Language is the language code
+// that identifies the pack (e.g. "en").
+type LanguagePackComponent struct {
+	Language string
+	Pack     *protos.LanguagePack
+}
+
+var (
+	_ Component = ParamComponent{}
+	_ Component = ConstraintComponent{}
+	_ Component = MenuComponent{}
+	_ Component = CommandComponent{}
+	_ Component = LanguagePackComponent{}
+)
+
+// DeviceComponentOf wraps a component as a DeviceComponent chunk.
+// Returns an empty DeviceComponent if c or its internal proto is nil.
+func DeviceComponentOf(c Component) DeviceComponent {
+	if isNilComponent(c) {
+		return DeviceComponent{}
+	}
+	dc := c.deviceComponent()
+	return DeviceComponent{Proto: dc}
+}
+
+// DeviceComponentOfDevice wraps a whole device model (or the top-level
+// skeleton of one) as a DeviceComponent chunk.
+// Returns an empty DeviceComponent if d.Proto is nil.
+func DeviceComponentOfDevice(d Device) DeviceComponent {
+	if d.Proto == nil {
+		return DeviceComponent{}
+	}
+	return DeviceComponent{
+		Proto: &protos.DeviceComponent{
+			Kind: &protos.DeviceComponent_Device{Device: d.Proto},
 		},
 	}
 }
 
-// ComponentResponseConstraint wraps one shared constraint as a ComponentResponse.
-// oid is relative to the device's top-level constraints object.
-func ComponentResponseConstraint(oid string, constraint *Constraint) ComponentResponse {
-	return ComponentResponse{
-		Proto: &protos.ComponentResponse{
-			Kind: &protos.ComponentResponse_SharedConstraint{SharedConstraint: componentConstraint(oid, constraint)},
-		},
+// ComponentResponseOf wraps a component as a GetComponent response.
+// Returns an empty ComponentResponse if c or its internal proto is nil.
+func ComponentResponseOf(c Component) ComponentResponse {
+	if isNilComponent(c) {
+		return ComponentResponse{}
 	}
+	cr := c.componentResponse()
+	return ComponentResponse{Proto: cr}
 }
 
-// ComponentResponseMenu wraps one menu as a ComponentResponse. oid identifies
-// the menu relative to the device's top-level menu-groups object as
-// "menu-group-name/menu-name".
-func ComponentResponseMenu(oid string, menu *Menu) ComponentResponse {
-	return ComponentResponse{
-		Proto: &protos.ComponentResponse{
-			Kind: &protos.ComponentResponse_Menu{Menu: componentMenu(oid, menu)},
-		},
+// Kind returns ComponentKindParam.
+func (ParamComponent) Kind() ComponentKind { return ComponentKindParam }
+
+func (c ParamComponent) deviceComponent() *protos.DeviceComponent {
+	if c.Param.Proto == nil {
+		return nil
 	}
+	return &protos.DeviceComponent{Kind: &protos.DeviceComponent_Param{Param: c.payload()}}
 }
 
-// ComponentResponseCommand wraps one command descriptor as a ComponentResponse.
-// oid locates the command within device["commands"].
-func ComponentResponseCommand(oid string, command *Param) ComponentResponse {
-	return ComponentResponse{
-		Proto: &protos.ComponentResponse{
-			Kind: &protos.ComponentResponse_Command{Command: componentCommand(oid, command)},
-		},
+func (c ParamComponent) componentResponse() *protos.ComponentResponse {
+	if c.Param.Proto == nil {
+		return nil
 	}
+	return &protos.ComponentResponse{Kind: &protos.ComponentResponse_Param{Param: c.payload()}}
 }
 
-// ComponentResponseLanguagePack wraps one language pack as a ComponentResponse.
-// language is the language code that identifies the pack (e.g. "en"), name is
-// the pack's display name, and words maps word keys to display strings. The
-// words map is referenced, not copied.
-func ComponentResponseLanguagePack(language, name string, words map[string]string) ComponentResponse {
-	return ComponentResponse{
-		Proto: &protos.ComponentResponse{
-			Kind: &protos.ComponentResponse_LanguagePack{LanguagePack: componentLanguagePack(language, name, words)},
-		},
-	}
+func (c ParamComponent) payload() *protos.DeviceComponent_ComponentParam {
+	return &protos.DeviceComponent_ComponentParam{Oid: c.Oid, Param: c.Param.Proto}
 }
 
-// componentParam builds a DeviceComponent_ComponentParam from an oid and param.
-func componentParam(oid string, param *Param) *protos.DeviceComponent_ComponentParam {
-	var protoParam *protos.Param
-	if param != nil {
-		protoParam = param.Proto
+// Kind returns ComponentKindConstraint.
+func (ConstraintComponent) Kind() ComponentKind { return ComponentKindConstraint }
+
+func (c ConstraintComponent) deviceComponent() *protos.DeviceComponent {
+	if c.Constraint.Proto == nil {
+		return nil
 	}
-	return &protos.DeviceComponent_ComponentParam{Oid: oid, Param: protoParam}
+	return &protos.DeviceComponent{Kind: &protos.DeviceComponent_SharedConstraint{SharedConstraint: c.payload()}}
 }
 
-// componentConstraint builds a DeviceComponent_ComponentConstraint from an oid and constraint.
-func componentConstraint(oid string, constraint *Constraint) *protos.DeviceComponent_ComponentConstraint {
-	var protoConstraint *protos.Constraint
-	if constraint != nil {
-		protoConstraint = constraint.Proto
+func (c ConstraintComponent) componentResponse() *protos.ComponentResponse {
+	if c.Constraint.Proto == nil {
+		return nil
 	}
-	return &protos.DeviceComponent_ComponentConstraint{Oid: oid, Constraint: protoConstraint}
+	return &protos.ComponentResponse{Kind: &protos.ComponentResponse_SharedConstraint{SharedConstraint: c.payload()}}
 }
 
-// componentMenu builds a DeviceComponent_ComponentMenu from an oid and menu.
-func componentMenu(oid string, menu *Menu) *protos.DeviceComponent_ComponentMenu {
-	var protoMenu *protos.Menu
-	if menu != nil {
-		protoMenu = menu.Proto
-	}
-	return &protos.DeviceComponent_ComponentMenu{Oid: oid, Menu: protoMenu}
+func (c ConstraintComponent) payload() *protos.DeviceComponent_ComponentConstraint {
+	return &protos.DeviceComponent_ComponentConstraint{Oid: c.Oid, Constraint: c.Constraint.Proto}
 }
 
-// componentCommand builds a DeviceComponent_ComponentCommand from an oid and command.
-func componentCommand(oid string, command *Param) *protos.DeviceComponent_ComponentCommand {
-	var protoCommand *protos.Param
-	if command != nil {
-		protoCommand = command.Proto
+// Kind returns ComponentKindMenu.
+func (MenuComponent) Kind() ComponentKind { return ComponentKindMenu }
+
+func (c MenuComponent) deviceComponent() *protos.DeviceComponent {
+	if c.Menu.Proto == nil {
+		return nil
 	}
-	return &protos.DeviceComponent_ComponentCommand{Oid: oid, Command: protoCommand}
+	return &protos.DeviceComponent{Kind: &protos.DeviceComponent_Menu{Menu: c.payload()}}
 }
 
-// componentLanguagePack builds a DeviceComponent_ComponentLanguagePack from a language, name, and words map.
-func componentLanguagePack(language, name string, words map[string]string) *protos.DeviceComponent_ComponentLanguagePack {
-	return &protos.DeviceComponent_ComponentLanguagePack{
-		Language:     language,
-		LanguagePack: &protos.LanguagePack{Name: name, Words: words},
+func (c MenuComponent) componentResponse() *protos.ComponentResponse {
+	if c.Menu.Proto == nil {
+		return nil
+	}
+	return &protos.ComponentResponse{Kind: &protos.ComponentResponse_Menu{Menu: c.payload()}}
+}
+
+func (c MenuComponent) payload() *protos.DeviceComponent_ComponentMenu {
+	return &protos.DeviceComponent_ComponentMenu{Oid: c.Oid, Menu: c.Menu.Proto}
+}
+
+// Kind returns ComponentKindCommand.
+func (CommandComponent) Kind() ComponentKind { return ComponentKindCommand }
+
+func (c CommandComponent) deviceComponent() *protos.DeviceComponent {
+	if c.Command.Proto == nil {
+		return nil
+	}
+	return &protos.DeviceComponent{Kind: &protos.DeviceComponent_Command{Command: c.payload()}}
+}
+
+func (c CommandComponent) componentResponse() *protos.ComponentResponse {
+	if c.Command.Proto == nil {
+		return nil
+	}
+	return &protos.ComponentResponse{Kind: &protos.ComponentResponse_Command{Command: c.payload()}}
+}
+
+func (c CommandComponent) payload() *protos.DeviceComponent_ComponentCommand {
+	return &protos.DeviceComponent_ComponentCommand{Oid: c.Oid, Command: c.Command.Proto}
+}
+
+// Kind returns ComponentKindLanguagePack.
+func (LanguagePackComponent) Kind() ComponentKind { return ComponentKindLanguagePack }
+
+func (c LanguagePackComponent) deviceComponent() *protos.DeviceComponent {
+	if c.Pack == nil {
+		return nil
+	}
+	return &protos.DeviceComponent{Kind: &protos.DeviceComponent_LanguagePack{LanguagePack: c.payload()}}
+}
+
+func (c LanguagePackComponent) componentResponse() *protos.ComponentResponse {
+	if c.Pack == nil {
+		return nil
+	}
+	return &protos.ComponentResponse{Kind: &protos.ComponentResponse_LanguagePack{LanguagePack: c.payload()}}
+}
+
+func (c LanguagePackComponent) payload() *protos.DeviceComponent_ComponentLanguagePack {
+	return &protos.DeviceComponent_ComponentLanguagePack{Language: c.Language, LanguagePack: c.Pack}
+}
+
+func isNilComponent(c Component) bool {
+	if c == nil {
+		return true
+	}
+	switch v := c.(type) {
+	case *ParamComponent:
+		return v == nil
+	case *ConstraintComponent:
+		return v == nil
+	case *MenuComponent:
+		return v == nil
+	case *CommandComponent:
+		return v == nil
+	case *LanguagePackComponent:
+		return v == nil
+	default:
+		return false
 	}
 }
