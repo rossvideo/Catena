@@ -224,8 +224,7 @@ type JwtValidationOptions struct {
 
 // Validate checks that all necessary JWT validation options are set.
 // Issuer and at least one Audience are required, with or without signature
-// validation. AudienceMatch must be set to either AudienceMatchAny or AudienceMatchAll,
-// empty will default to AudienceMatchAll.
+// validation. AudienceMatch must be set to either AudienceMatchAny or AudienceMatchAll.
 func (o JwtValidationOptions) Validate() error {
 	var errs []error
 	if strings.TrimSpace(o.Issuer) == "" {
