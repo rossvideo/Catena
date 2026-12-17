@@ -1262,8 +1262,8 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 			// Simulate the server shutting down mid-stream; the shutdownStream
 			// wrapper must surface it as a Send error.
 			srv.ctxCancel()
-			if err := stream.SendDevice(st2138.Device{}); err == nil {
-				t.Error("expected SendDevice to fail after shutdown began")
+			if err := stream.SendDevice(st2138.Device{Proto: &protos.Device{Slot: 11}}); !errors.Is(err, context.Canceled) {
+				t.Errorf("expected SendDevice to fail with context.Canceled after shutdown, got %v", err)
 			}
 			return StatusWithCode(StatusCodeInternal, "send failed")
 		}
