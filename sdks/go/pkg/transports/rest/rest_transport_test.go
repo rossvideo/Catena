@@ -132,7 +132,7 @@ func TestTransport_PropagatesTransportContext(t *testing.T) {
 					if err != nil {
 						t.Fatalf("expected no error for builder with valid value, got %v", err)
 					}
-					return []st2138.DeviceComponent{st2138.ComponentDevice(&device)}, catena.StatusWithCode(catena.StatusCodeOk, "")
+					return []st2138.DeviceComponent{st2138.DeviceComponentOfDevice(device)}, catena.StatusWithCode(catena.StatusCodeOk, "")
 				}
 			},
 			run: func(t *testing.T, transport *Transport) {
@@ -166,7 +166,7 @@ func TestTransport_PropagatesTransportContext(t *testing.T) {
 					if err != nil {
 						t.Fatalf("expected no error for builder with valid value, got %v", err)
 					}
-					return st2138.ComponentResponseParam(req.Fqoid, &param), catena.StatusWithCode(catena.StatusCodeOk, "")
+					return st2138.ComponentResponseOf(st2138.ParamComponent{Oid: req.Fqoid, Param: param}), catena.StatusWithCode(catena.StatusCodeOk, "")
 				}
 			},
 			run: func(t *testing.T, transport *Transport) {
@@ -307,7 +307,7 @@ func TestTransport_GetDevice_Route(t *testing.T) {
 		if req.Slot != 0 {
 			t.Errorf("expected slot 0, got %d", req.Slot)
 		}
-		return []st2138.DeviceComponent{st2138.ComponentDevice(&device)}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		return []st2138.DeviceComponent{st2138.DeviceComponentOfDevice(device)}, catena.StatusWithCode(catena.StatusCodeOk, "")
 	}
 
 	rec := makeRequest(t, transport, http.MethodGet, "/st2138-api/v1/0", "")
@@ -346,12 +346,12 @@ func TestTransport_GetDevice_AggregatesComponents(t *testing.T) {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
 		return []st2138.DeviceComponent{
-			st2138.ComponentDevice(&device),
-			st2138.ComponentParam("brightness", &brightness),
-			st2138.ComponentCommand("reset", &reset),
-			st2138.ComponentConstraint("range", &rangeConstraint),
-			st2138.ComponentMenu("status/main", &menu),
-			st2138.ComponentLanguagePack("en", "English", map[string]string{"greeting": "Hello"}),
+			st2138.DeviceComponentOfDevice(device),
+			st2138.DeviceComponentOf(st2138.ParamComponent{Oid: "brightness", Param: brightness}),
+			st2138.DeviceComponentOf(st2138.CommandComponent{Oid: "reset", Command: reset}),
+			st2138.DeviceComponentOf(st2138.ConstraintComponent{Oid: "range", Constraint: rangeConstraint}),
+			st2138.DeviceComponentOf(st2138.MenuComponent{Oid: "status/main", Menu: menu}),
+			st2138.DeviceComponentOf(st2138.LanguagePackComponent{Language: "en", Pack: &protos.LanguagePack{Name: "English", Words: map[string]string{"greeting": "Hello"}}}),
 		}, catena.StatusWithCode(catena.StatusCodeOk, "")
 	}
 
@@ -443,7 +443,7 @@ func TestTransport_DeviceRequest_Headers(t *testing.T) {
 					if err != nil {
 						t.Fatalf("unexpected builder error: %v", err)
 					}
-					return []st2138.DeviceComponent{st2138.ComponentDevice(&device)}, catena.StatusWithCode(catena.StatusCodeOk, "")
+					return []st2138.DeviceComponent{st2138.DeviceComponentOfDevice(device)}, catena.StatusWithCode(catena.StatusCodeOk, "")
 				}
 
 				rec := makeRequestWithHeaders(t, transport, http.MethodGet, path, "", tt.headers)
@@ -489,8 +489,8 @@ func TestTransport_DeviceStream(t *testing.T) {
 				t.Fatalf("expected no error for builder with valid value, got %v", err)
 			}
 			return []st2138.DeviceComponent{
-				st2138.ComponentDevice(&device),
-				st2138.ComponentParam("brightness", &brightness),
+				st2138.DeviceComponentOfDevice(device),
+				st2138.DeviceComponentOf(st2138.ParamComponent{Oid: "brightness", Param: brightness}),
 			}, catena.StatusWithCode(catena.StatusCodeOk, "")
 		}
 
@@ -537,7 +537,7 @@ func TestTransport_DeviceStream(t *testing.T) {
 				t.Fatalf("expected no error for builder with valid value, got %v", err)
 			}
 			return []st2138.DeviceComponent{
-				st2138.ComponentDevice(&device),
+				st2138.DeviceComponentOfDevice(device),
 			}, catena.StatusWithCode(catena.StatusCodeInternal, "internal error")
 		}
 
@@ -651,7 +651,7 @@ func TestTransport_GetParam_Route(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
-		return st2138.ComponentResponseParam(req.Fqoid, &param), catena.StatusWithCode(catena.StatusCodeOk, "")
+		return st2138.ComponentResponseOf(st2138.ParamComponent{Oid: req.Fqoid, Param: param}), catena.StatusWithCode(catena.StatusCodeOk, "")
 	}
 
 	rec := makeRequest(t, transport, http.MethodGet, "/st2138-api/v1/0/param/text_box", "")
@@ -681,7 +681,7 @@ func TestTransport_GetParam_NestedFqoid(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
-		return st2138.ComponentResponseParam(req.Fqoid, &param), catena.StatusWithCode(catena.StatusCodeOk, "")
+		return st2138.ComponentResponseOf(st2138.ParamComponent{Oid: req.Fqoid, Param: param}), catena.StatusWithCode(catena.StatusCodeOk, "")
 	}
 
 	rec := makeRequest(t, transport, http.MethodGet, "/st2138-api/v1/0/param/parent/child", "")
@@ -708,7 +708,7 @@ func TestTransport_GetParam_HandlerError(t *testing.T) {
 		if req.Kind != st2138.ComponentKindParam {
 			t.Errorf("expected kind PARAM, got %v", req.Kind)
 		}
-		return st2138.ComponentResponse{}, catena.StatusWithCode(catena.StatusCodeNotFound, "param not found")
+		return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeNotFound, "param not found")
 	}
 
 	rec := makeRequest(t, transport, http.MethodGet, "/st2138-api/v1/0/param/missing", "")
@@ -731,7 +731,7 @@ func TestTransport_GetParam_EmitsZeroValues(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
-		return st2138.ComponentResponseParam(req.Fqoid, &param), catena.StatusWithCode(catena.StatusCodeOk, "")
+		return st2138.ComponentResponseOf(st2138.ParamComponent{Oid: req.Fqoid, Param: param}), catena.StatusWithCode(catena.StatusCodeOk, "")
 	}
 
 	rec := makeRequest(t, transport, http.MethodGet, "/st2138-api/v1/0/param/zero", "")
@@ -756,7 +756,7 @@ func TestTransport_GetParam_EmitsEmptyStringValue(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
-		return st2138.ComponentResponseParam(req.Fqoid, &param), catena.StatusWithCode(catena.StatusCodeOk, "")
+		return st2138.ComponentResponseOf(st2138.ParamComponent{Oid: req.Fqoid, Param: param}), catena.StatusWithCode(catena.StatusCodeOk, "")
 	}
 
 	rec := makeRequest(t, transport, http.MethodGet, "/st2138-api/v1/0/param/empty", "")
@@ -789,11 +789,11 @@ func TestTransport_GetComponent_Kinds(t *testing.T) {
 		respond st2138.ComponentResponse
 		want    string
 	}{
-		{st2138.ComponentKindParam, "parent/child", "/st2138-api/v1/0/component/PARAM/parent/child", st2138.ComponentResponseParam("parent/child", &param), `"oid":"parent/child"`},
-		{st2138.ComponentKindConstraint, "range", "/st2138-api/v1/0/component/CONSTRAINT/range", st2138.ComponentResponseConstraint("range", &constraint), `"min_value":0`},
-		{st2138.ComponentKindMenu, "status/main", "/st2138-api/v1/0/component/MENU/status/main", st2138.ComponentResponseMenu("status/main", &menu), `"menu"`},
-		{st2138.ComponentKindCommand, "reset", "/st2138-api/v1/0/component/COMMAND/reset", st2138.ComponentResponseCommand("reset", &command), `"command"`},
-		{st2138.ComponentKindLanguagePack, "es", "/st2138-api/v1/0/component/LANGUAGE_PACK/es", st2138.ComponentResponseLanguagePack("es", "Spanish", map[string]string{"greeting": "Hola"}), `"language":"es"`},
+		{st2138.ComponentKindParam, "parent/child", "/st2138-api/v1/0/component/PARAM/parent/child", st2138.ComponentResponseOf(st2138.ParamComponent{Oid: "parent/child", Param: param}), `"oid":"parent/child"`},
+		{st2138.ComponentKindConstraint, "range", "/st2138-api/v1/0/component/CONSTRAINT/range", st2138.ComponentResponseOf(st2138.ConstraintComponent{Oid: "range", Constraint: constraint}), `"min_value":0`},
+		{st2138.ComponentKindMenu, "status/main", "/st2138-api/v1/0/component/MENU/status/main", st2138.ComponentResponseOf(st2138.MenuComponent{Oid: "status/main", Menu: menu}), `"menu"`},
+		{st2138.ComponentKindCommand, "reset", "/st2138-api/v1/0/component/COMMAND/reset", st2138.ComponentResponseOf(st2138.CommandComponent{Oid: "reset", Command: command}), `"command"`},
+		{st2138.ComponentKindLanguagePack, "es", "/st2138-api/v1/0/component/LANGUAGE_PACK/es", st2138.ComponentResponseOf(st2138.LanguagePackComponent{Language: "es", Pack: &protos.LanguagePack{Name: "Spanish", Words: map[string]string{"greeting": "Hola"}}}), `"language":"es"`},
 	}
 
 	for _, tt := range tests {
@@ -827,9 +827,9 @@ func TestTransport_GetComponent_InvalidKind(t *testing.T) {
 				t.Fatalf("NewServer() failed: %v", err)
 			}
 			transport.runtime = srv.(catena.ServerRuntime)
-			srv.RegisterGetComponentHandler(0, func(catena.HandlerContext, catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult) {
+			srv.RegisterGetComponentHandler(0, func(catena.HandlerContext, catena.GetComponentRequest) (st2138.Component, catena.StatusResult) {
 				t.Error("handler must not run")
-				return st2138.ComponentResponse{}, catena.StatusWithCode(catena.StatusCodeOk, "")
+				return nil, catena.StatusWithCode(catena.StatusCodeOk, "")
 			})
 			rec := makeRequest(t, transport, http.MethodGet, path, "")
 			assertStatus(t, rec, ToHTTPStatus(catena.StatusCodeInvalidArgument))
@@ -852,7 +852,7 @@ func TestTransport_GetComponent_MethodNotAllowed(t *testing.T) {
 func TestTransport_GetComponent_HandlerError(t *testing.T) {
 	transport, runtime := makeTestTransport(t)
 	runtime.GetComponentFn = func(ctx catena.TransportContext, req catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult) {
-		return st2138.ComponentResponse{}, catena.StatusWithCode(catena.StatusCodeNotFound, "component not found")
+		return catena.ReplyError[st2138.ComponentResponse](catena.StatusCodeNotFound, "component not found")
 	}
 	rec := makeRequest(t, transport, http.MethodGet, "/st2138-api/v1/0/component/MENU/missing", "")
 	assertStatus(t, rec, http.StatusNotFound)
@@ -861,7 +861,7 @@ func TestTransport_GetComponent_HandlerError(t *testing.T) {
 func TestTransport_GetComponent_NilResponse(t *testing.T) {
 	transport, runtime := makeTestTransport(t)
 	runtime.GetComponentFn = func(ctx catena.TransportContext, req catena.GetComponentRequest) (st2138.ComponentResponse, catena.StatusResult) {
-		return st2138.ComponentResponse{}, catena.StatusWithCode(catena.StatusCodeOk, "")
+		return catena.ReplyWithCode(st2138.ComponentResponse{}, catena.StatusCodeOk)
 	}
 	rec := makeRequest(t, transport, http.MethodGet, "/st2138-api/v1/0/component/PARAM/brightness", "")
 	assertStatus(t, rec, http.StatusInternalServerError)

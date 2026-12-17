@@ -60,13 +60,17 @@ func main() {
     })
 
     // Register handlers once. All registered transports share this runtime.
-    // catena.DeviceComponentsForRequest chunks a whole device into
-    // DeviceComponent stream sends; a small model could equally be sent as a
-    // single st2138.ComponentDevice chunk. req also carries the client's
+    // catena.DeviceComponentsForRequest chunks a whole device into a skeleton
+    // plus component sends; a small model could equally be sent whole with a
+    // single stream.SendDevice call. req also carries the client's
     // Language, DetailLevel and SubscribedOids (never set over REST) so the
     // handler can tailor the model.
-    srv.RegisterGetDeviceHandler(0, func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.Stream[st2138.DeviceComponent]) catena.StatusResult {
-        return catena.DeviceComponentsForRequest(st2138.NewDevice(req.Slot), stream)
+    srv.RegisterGetDeviceHandler(0, func(ctx catena.HandlerContext, req catena.GetDeviceRequest, stream catena.DeviceStream) catena.StatusResult {
+        device, err := st2138.NewDevice(req.Slot).Build()
+        if err != nil {
+            return catena.StatusError(err)
+        }
+        return catena.DeviceComponentsForRequest(&device, stream)
     })
 
     // Optional custom HTTP routes that match no ST 2138 route.

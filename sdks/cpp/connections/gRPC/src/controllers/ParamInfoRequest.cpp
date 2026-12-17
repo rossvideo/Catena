@@ -73,6 +73,7 @@ void ParamInfoRequest::proceed(bool ok) {
             Authorizer* authz;
             
             try {
+                req_.set_oid_prefix(catena::withLeadingSlash(req_.oid_prefix()));
                 // Validate the slot range
                 if (req_.slot() < 0 || req_.slot() > 65535) {
                     throw catena::exception_with_status("slot number out of range", catena::StatusCode::INVALID_ARGUMENT);

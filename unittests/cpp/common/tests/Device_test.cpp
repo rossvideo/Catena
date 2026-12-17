@@ -843,8 +843,8 @@ TEST_F(DeviceTest, SetValue_String) {
     st2138::Value value;
     value.set_string_value("new_value");
 
-    // Test setting the value
-    auto status = device_->setValue("/setParam", value, *adminAuthz_);
+    // Test setting the value using the ST 2138 form (no leading '/')
+    auto status = device_->setValue("setParam", value, *adminAuthz_);
 
     EXPECT_EQ(status.status, catena::StatusCode::OK);
 }
@@ -965,6 +965,19 @@ TEST_F(DeviceTest, GetValue_String) {
     EXPECT_EQ(result.string_value(), "test_value");
 }
 
+// 2.4b: Success Case - Get Value with an fqoid that has no leading '/'
+TEST_F(DeviceTest, GetValue_NoLeadingSlash) {
+    auto mockParam = createGetValueMockParam("/testParam", "test_value");
+
+    device_->addItem("testParam", mockParam.get());
+
+    st2138::Value result;
+    auto status = device_->getValue("testParam", result, *adminAuthz_);
+
+    EXPECT_EQ(status.status, catena::StatusCode::OK);
+    EXPECT_EQ(result.string_value(), "test_value");
+}
+
 // 2.5: Success Case - Get Value Integer
 TEST_F(DeviceTest, GetValue_Integer) {
     // Create a mock parameter that returns an integer value
@@ -982,7 +995,7 @@ TEST_F(DeviceTest, GetValue_Integer) {
 // 2.6: Error Case - Get Value Invalid Json Pointer
 TEST_F(DeviceTest, GetValue_InvalidJsonPointer) {
     st2138::Value result;
-    auto status = device_->getValue("invalid/pointer", result, *adminAuthz_);
+    auto status = device_->getValue("/invalid pointer", result, *adminAuthz_);
     
     EXPECT_EQ(status.status, catena::StatusCode::INVALID_ARGUMENT);
 }
@@ -1257,6 +1270,24 @@ TEST_F(DeviceTest, GetParam_StringSuccess) {
     EXPECT_NE(result, nullptr);
 }
 
+// 4.1b: Success Case - Get Param with an fqoid that has no leading '/'
+TEST_F(DeviceTest, GetParam_String_NoLeadingSlash) {
+    auto mockParam = std::make_shared<MockParam>();
+    auto mockDescriptor = std::make_shared<MockParamDescriptor>();
+    setupMockParam(*mockParam, "/testParam", *mockDescriptor, false, 0, adminScope_);
+
+    EXPECT_CALL(*mockParam, copy())
+        .WillOnce(testing::Return(std::make_unique<MockParam>()));
+
+    device_->addItem("testParam", mockParam.get());
+
+    catena::exception_with_status status{"", catena::StatusCode::OK};
+    auto result = device_->getParam("testParam", status, *adminAuthz_);
+
+    EXPECT_EQ(status.status, catena::StatusCode::OK);
+    EXPECT_NE(result, nullptr);
+}
+
 // 4.2: Error Case - Test Get Param with Empty String Path
 TEST_F(DeviceTest, GetParam_String_EmptyPath) {
     catena::exception_with_status status{"", catena::StatusCode::OK};
@@ -1510,6 +1541,26 @@ TEST_F(DeviceTest, GetCommand) {
     catena::exception_with_status status{"", catena::StatusCode::OK};
     auto result = device_->getCommand("/testCommand", status, *adminAuthz_);
     
+    EXPECT_EQ(status.status, catena::StatusCode::OK);
+    EXPECT_NE(result, nullptr);
+}
+
+// 4.15b: Success Case - Get Command with an fqoid that has no leading '/'
+TEST_F(DeviceTest, GetCommand_NoLeadingSlash) {
+    auto mockCommand = std::make_shared<MockParam>();
+    auto mockDescriptor = std::make_shared<MockParamDescriptor>();
+    setupMockParam(*mockCommand, "/testCommand", *mockDescriptor, false, 0, adminScope_);
+
+    EXPECT_CALL(*mockDescriptor, isCommand())
+        .WillRepeatedly(testing::Return(true));
+    EXPECT_CALL(*mockCommand, copy())
+        .WillOnce(testing::Return(std::make_unique<MockParam>()));
+
+    device_->addItem("testCommand", mockCommand.get());
+
+    catena::exception_with_status status{"", catena::StatusCode::OK};
+    auto result = device_->getCommand("testCommand", status, *adminAuthz_);
+
     EXPECT_EQ(status.status, catena::StatusCode::OK);
     EXPECT_NE(result, nullptr);
 }

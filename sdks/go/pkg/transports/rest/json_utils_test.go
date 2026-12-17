@@ -956,7 +956,7 @@ func TestMarshalDeviceComponentJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected no error for builder with valid value, got %v", err)
 	}
-	component := st2138.ComponentParam("brightness", &brightness)
+	component := st2138.DeviceComponentOf(st2138.ParamComponent{Oid: "brightness", Param: brightness})
 
 	jsonData, err := MarshalDeviceComponentJSON(component.Proto)
 	if err != nil {
@@ -989,7 +989,7 @@ func TestMarshalDeviceComponentJSON_MarshalError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected no error for builder with valid value, got %v", err)
 	}
-	component := st2138.ComponentParam("label", &label)
+	component := st2138.DeviceComponentOf(st2138.ParamComponent{Oid: "label", Param: label})
 
 	if _, err := MarshalDeviceComponentJSON(component.Proto); err == nil {
 		t.Fatal("expected error for invalid UTF-8 string")

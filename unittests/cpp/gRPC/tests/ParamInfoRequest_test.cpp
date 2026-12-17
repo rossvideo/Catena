@@ -661,7 +661,7 @@ TEST_F(gRPCParamInfoRequestTests, ParamInfoRequest_proceedSpecificParam) {
     EXPECT_CALL(*mockParam, size()).WillRepeatedly(testing::Return(5));
 
     // Setup mock expectations for mode 2 (specific parameter)
-    EXPECT_CALL(dm0_, getParam(fqoid, testing::_, testing::_))
+    EXPECT_CALL(dm0_, getParam("/" + fqoid, testing::_, testing::_))
         .WillOnce(testing::Invoke(
             [&mockParam](const std::string&, catena::exception_with_status& status, const IAuthorizer&) {
                 status = catena::exception_with_status("", catena::StatusCode::OK);
@@ -710,7 +710,7 @@ TEST_F(gRPCParamInfoRequestTests, ParamInfoRequest_getSpecificParamWithRecursion
     expVals_.back().mutable_info()->set_type(st2138::ParamType::STRING);
 
     // Setup mock expectations
-    EXPECT_CALL(dm0_, getParam(fqoid, testing::_, testing::_))
+    EXPECT_CALL(dm0_, getParam("/" + fqoid, testing::_, testing::_))
         .WillOnce(testing::Invoke(
             [&mockParam](const std::string&, catena::exception_with_status& status, const IAuthorizer&) {
                 status = catena::exception_with_status("", catena::StatusCode::OK);
@@ -723,14 +723,14 @@ TEST_F(gRPCParamInfoRequestTests, ParamInfoRequest_getSpecificParamWithRecursion
 
 // 3.3: Error Case - parameter not found
 TEST_F(gRPCParamInfoRequestTests, ParamInfoRequest_parameterNotFound) {
-    expRc_ = catena::exception_with_status("Parameter not found: missing_param", catena::StatusCode::NOT_FOUND);
+    expRc_ = catena::exception_with_status("Parameter not found: /missing_param", catena::StatusCode::NOT_FOUND);
     std::string fqoid = "missing_param";
 
     // Request specific parameter
     initPayload(0, fqoid, false);
 
     // Setup mock expectations
-    EXPECT_CALL(dm0_, getParam(fqoid, testing::_, testing::_))
+    EXPECT_CALL(dm0_, getParam("/" + fqoid, testing::_, testing::_))
         .WillOnce(testing::Invoke([](const std::string&, catena::exception_with_status& status, const IAuthorizer&) {
             status = catena::exception_with_status("", catena::StatusCode::OK);
             return nullptr;
@@ -748,7 +748,7 @@ TEST_F(gRPCParamInfoRequestTests, ParamInfoRequest_catenaExceptionInGetParam) {
     initPayload(0, fqoid, false);
 
     // Setup mock expectations
-    EXPECT_CALL(dm0_, getParam(fqoid, testing::_, testing::_))
+    EXPECT_CALL(dm0_, getParam("/" + fqoid, testing::_, testing::_))
         .WillOnce(testing::Invoke([](const std::string&, catena::exception_with_status& status, const IAuthorizer&) {
             status = catena::exception_with_status("Error processing parameter", catena::StatusCode::INTERNAL);
             return nullptr;
@@ -768,7 +768,7 @@ TEST_F(gRPCParamInfoRequestTests, ParamInfoRequest_catchCatenaException) {
     initPayload(0, fqoid, false);
 
     // Setup mock expectations to trigger an exception during proceed()
-    EXPECT_CALL(dm0_, getParam(fqoid, testing::_, testing::_))
+    EXPECT_CALL(dm0_, getParam("/" + fqoid, testing::_, testing::_))
         .WillOnce(testing::Invoke([](const std::string&, catena::exception_with_status&, const IAuthorizer&) -> std::unique_ptr<IParam> {
             throw catena::exception_with_status("Test catena exception", catena::StatusCode::INTERNAL);
         }));
@@ -785,7 +785,7 @@ TEST_F(gRPCParamInfoRequestTests, ParamInfoRequest_catchStdException) {
     initPayload(0, fqoid, false);
 
     // Setup mock expectations to trigger a std::exception during proceed()
-    EXPECT_CALL(dm0_, getParam(fqoid, testing::_, testing::_))
+    EXPECT_CALL(dm0_, getParam("/" + fqoid, testing::_, testing::_))
         .WillOnce(testing::Invoke([](const std::string&, catena::exception_with_status&, const IAuthorizer&) -> std::unique_ptr<IParam> {
             throw std::runtime_error("Test std exception");
         }));
@@ -802,7 +802,7 @@ TEST_F(gRPCParamInfoRequestTests, ParamInfoRequest_catchUnknownException) {
     initPayload(0, fqoid, false);
 
     // Setup mock expectations to trigger an unknown exception during proceed()
-    EXPECT_CALL(dm0_, getParam(fqoid, testing::_, testing::_))
+    EXPECT_CALL(dm0_, getParam("/" + fqoid, testing::_, testing::_))
         .WillOnce(testing::Invoke([](const std::string&, catena::exception_with_status&, const IAuthorizer&) -> std::unique_ptr<IParam> {
             throw 42; // Throw an int
         }));
