@@ -1197,8 +1197,8 @@ func TestReadAssetRequestJSON_MissingContentType(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 
 	_, err := ReadAssetRequestJSON(req)
-	if err == nil {
-		t.Fatal("expected error for missing Content-Type")
+	if !errors.Is(err, errMissingContentType) {
+		t.Fatalf("expected errMissingContentType, got %v", err)
 	}
 }
 
@@ -1208,8 +1208,8 @@ func TestReadAssetRequestJSON_InvalidContentType(t *testing.T) {
 	req.Header.Set("Content-Type", "text/plain")
 
 	_, err := ReadAssetRequestJSON(req)
-	if err == nil {
-		t.Fatal("expected error for invalid Content-Type")
+	if !errors.Is(err, errUnsupportedMediaType) {
+		t.Fatalf("expected errUnsupportedMediaType, got %v", err)
 	}
 }
 
@@ -1219,8 +1219,8 @@ func TestReadAssetRequestJSON_MalformedContentType(t *testing.T) {
 	req.Header.Set("Content-Type", "invalid;;;type")
 
 	_, err := ReadAssetRequestJSON(req)
-	if err == nil {
-		t.Fatal("expected error for malformed Content-Type")
+	if !errors.Is(err, errInvalidContentType) {
+		t.Fatalf("expected errInvalidContentType, got %v", err)
 	}
 }
 
@@ -1230,8 +1230,8 @@ func TestReadAssetRequestJSON_InvalidJSON(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 
 	_, err := ReadAssetRequestJSON(req)
-	if err == nil {
-		t.Fatal("expected error for invalid JSON")
+	if !errors.Is(err, errMalformedBody) {
+		t.Fatalf("expected errMalformedBody, got %v", err)
 	}
 	if !strings.Contains(err.Error(), "failed to unmarshal request body") {
 		t.Errorf("expected error to contain 'failed to unmarshal request body', got: %v", err)
