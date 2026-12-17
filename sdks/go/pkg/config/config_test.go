@@ -342,7 +342,7 @@ func TestJwtValidationOptions_Validate(t *testing.T) {
 		o := valid
 		o.Issuer = ""
 		err := o.Validate()
-		wantErr := "jwt issuer is required when authorization is enabled"
+		wantErr := "jwt issuer is required"
 		if err == nil {
 			t.Fatal("Validate() error = nil, want an error")
 		}
@@ -355,7 +355,7 @@ func TestJwtValidationOptions_Validate(t *testing.T) {
 		o := valid
 		o.Audience = nil
 		err := o.Validate()
-		wantErr := "jwt audience is required when authorization is enabled"
+		wantErr := "jwt audience is required"
 		if err == nil {
 			t.Fatal("Validate() error = nil, want an error")
 		}

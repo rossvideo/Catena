@@ -229,10 +229,10 @@ type JwtValidationOptions struct {
 func (o JwtValidationOptions) Validate() error {
 	var errs []error
 	if strings.TrimSpace(o.Issuer) == "" {
-		errs = append(errs, errors.New("jwt issuer is required when authorization is enabled: set JwtOptions.Issuer (--jwt-issuer)"))
+		errs = append(errs, errors.New("jwt issuer is required: set JwtOptions.Issuer (--jwt-issuer)"))
 	}
 	if len(o.Audience) == 0 {
-		errs = append(errs, errors.New("jwt audience is required when authorization is enabled: set JwtOptions.Audience (--jwt-audience)"))
+		errs = append(errs, errors.New("jwt audience is required: set JwtOptions.Audience (--jwt-audience)"))
 	} else if slices.ContainsFunc(o.Audience, func(aud string) bool { return strings.TrimSpace(aud) == "" }) {
 		errs = append(errs, errors.New("jwt audience must not contain an empty value: check JwtOptions.Audience (--jwt-audience)"))
 	}
