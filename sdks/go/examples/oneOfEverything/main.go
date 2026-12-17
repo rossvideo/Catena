@@ -52,7 +52,9 @@ package main
 //   - access_handler.go:     coarse endpoint authorization gate
 //   - heartbeat_handler.go:  periodic BroadcastUpdate for quiet slots
 //
-// Run: go run . --use-rest [--use-grpc]   (authz disabled here for easy local testing)
+// Run: go run . --use-rest [--use-grpc] --jwt-issuer=catena-demo --jwt-audience=catena-demo --jwt-insecure-skip-signature-validation
+// Authorization is on by default, so an issuer and an audience are required even
+// when signature validation is skipped. Pass --authz=false to turn authorization off.
 
 import (
 	"context"
@@ -397,7 +399,8 @@ func main() {
 			if r.URL.Path == "/demo-config" {
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(map[string]any{
-					"jwtIssuer": strings.TrimSpace(options.Server.JwtOptions.Issuer),
+					"jwtIssuer":   strings.TrimSpace(options.Server.JwtOptions.Issuer),
+					"jwtAudience": options.Server.JwtOptions.Audience,
 				})
 				return
 			}
