@@ -670,7 +670,7 @@ func TestServer_RegisterEndpoint(t *testing.T) {
 		{
 			endpoint: EndpointGetDevice,
 			register: func(srv *server, slot uint16) {
-				srv.RegisterGetDeviceHandler(slot, func(HandlerContext, GetDeviceRequest, Stream[st2138.DeviceComponent]) StatusResult {
+				srv.RegisterGetDeviceHandler(slot, func(HandlerContext, GetDeviceRequest, DeviceStream) StatusResult {
 					return StatusWithCode(StatusCodeOk, "")
 				})
 			},
@@ -697,8 +697,8 @@ func TestServer_RegisterEndpoint(t *testing.T) {
 		{
 			endpoint: EndpointGetComponent,
 			register: func(srv *server, slot uint16) {
-				srv.RegisterGetComponentHandler(slot, func(HandlerContext, GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
-					return Reply(st2138.ComponentResponse{})
+				srv.RegisterGetComponentHandler(slot, func(HandlerContext, GetComponentRequest) (st2138.Component, StatusResult) {
+					return Reply(st2138.ParamComponent{})
 				})
 			},
 			has: func(srv *server, slot uint16) bool { return srv.getComponentHandlers[slot] != nil },
@@ -1183,9 +1183,9 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 		knownCtx := HandlerContext{Token: &jwt.Token{Raw: "known"}}
 		mockInvokeGateFn(t, srv, EndpointGetDevice, false, knownCtx, StatusWithCode(StatusCodeOk, ""))
 
-		expected := st2138.ComponentDevice(&st2138.Device{Proto: &protos.Device{Slot: 11}})
+		expected := st2138.Device{Proto: &protos.Device{Slot: 11}}
 		handlerCalled := 0
-		srv.getDeviceHandlers[11] = func(ctx HandlerContext, req GetDeviceRequest, stream Stream[st2138.DeviceComponent]) StatusResult {
+		srv.getDeviceHandlers[11] = func(ctx HandlerContext, req GetDeviceRequest, stream DeviceStream) StatusResult {
 			handlerCalled++
 			if req.Slot != 11 {
 				t.Errorf("expected slot 11, got %d", req.Slot)
@@ -1193,8 +1193,8 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 			if ctx.Token != knownCtx.Token {
 				t.Error("expected the gate's handler context to be passed through to the handler")
 			}
-			if err := stream.Send(expected); err != nil {
-				t.Errorf("unexpected Send error: %v", err)
+			if err := stream.SendDevice(expected); err != nil {
+				t.Errorf("unexpected SendDevice error: %v", err)
 			}
 			return StatusWithCode(StatusCodeOk, "")
 		}
@@ -1211,8 +1211,45 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 		if len(stream.Items) != 1 {
 			t.Fatalf("expected 1 streamed device component, got %d", len(stream.Items))
 		}
-		if stream.Items[0].Proto != expected.Proto {
-			t.Errorf("expected device component %v, got %v", expected, stream.Items[0])
+		if stream.Items[0].Proto.GetDevice() != expected.Proto {
+			t.Errorf("expected device %v, got %v", expected.Proto, stream.Items[0])
+		}
+	})
+
+	t.Run("OkWithoutSendDeviceIsInternal", func(t *testing.T) {
+		srv := newTestServer(t, true)
+		mockInvokeGateFn(t, srv, EndpointGetDevice, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
+
+		srv.getDeviceHandlers[11] = func(ctx HandlerContext, req GetDeviceRequest, stream DeviceStream) StatusResult {
+			if err := stream.Send(st2138.ParamComponent{Oid: "a"}); !errors.Is(err, ErrDeviceNotSent) {
+				t.Errorf("Send before SendDevice error = %v, want ErrDeviceNotSent", err)
+			}
+			return StatusWithCode(StatusCodeOk, "")
+		}
+
+		stream := &sliceStream[st2138.DeviceComponent]{}
+		status := srv.InvokeGetDeviceHandler(validTestTransportContext(nil), GetDeviceRequest{Slot: 11}, stream)
+		if status.Code != StatusCodeInternal {
+			t.Errorf("expected internal status, got %v", status)
+		}
+		if len(stream.Items) != 0 {
+			t.Errorf("expected no chunks delivered, got %d", len(stream.Items))
+		}
+	})
+
+	// An unsent device with an OK status produces a specific Internal status error. An erroring
+	// (non-OK) response should not go down this branch, returning it's error as is.
+	t.Run("ErrorWithoutSendDeviceIsPassedThrough", func(t *testing.T) {
+		srv := newTestServer(t, true)
+		mockInvokeGateFn(t, srv, EndpointGetDevice, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
+
+		srv.getDeviceHandlers[11] = func(ctx HandlerContext, req GetDeviceRequest, stream DeviceStream) StatusResult {
+			return StatusWithCode(StatusCodeNotFound, "no device")
+		}
+
+		status := srv.InvokeGetDeviceHandler(validTestTransportContext(nil), GetDeviceRequest{Slot: 11}, &sliceStream[st2138.DeviceComponent]{})
+		if status.Code != StatusCodeNotFound {
+			t.Errorf("expected not found status from handler, got %v", status)
 		}
 	})
 
@@ -1221,12 +1258,12 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 		knownCtx := HandlerContext{Token: &jwt.Token{Raw: "known"}}
 		mockInvokeGateFn(t, srv, EndpointGetDevice, false, knownCtx, StatusWithCode(StatusCodeOk, ""))
 
-		srv.getDeviceHandlers[11] = func(ctx HandlerContext, req GetDeviceRequest, stream Stream[st2138.DeviceComponent]) StatusResult {
+		srv.getDeviceHandlers[11] = func(ctx HandlerContext, req GetDeviceRequest, stream DeviceStream) StatusResult {
 			// Simulate the server shutting down mid-stream; the shutdownStream
 			// wrapper must surface it as a Send error.
 			srv.ctxCancel()
-			if err := stream.Send(st2138.ComponentDevice(nil)); err == nil {
-				t.Error("expected Send to fail after shutdown began")
+			if err := stream.SendDevice(st2138.Device{Proto: &protos.Device{Slot: 11}}); !errors.Is(err, context.Canceled) {
+				t.Errorf("expected SendDevice to fail with context.Canceled after shutdown, got %v", err)
 			}
 			return StatusWithCode(StatusCodeInternal, "send failed")
 		}
@@ -1259,7 +1296,14 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 
 				var got GetDeviceRequest
 				called := false
-				srv.getDeviceHandlers[11] = func(_ HandlerContext, req GetDeviceRequest, _ Stream[st2138.DeviceComponent]) StatusResult {
+				srv.getDeviceHandlers[11] = func(_ HandlerContext, req GetDeviceRequest, ds DeviceStream) StatusResult {
+					device, err := st2138.NewDevice(req.Slot).Build()
+					if err != nil {
+						t.Fatalf("expected no error for builder with valid value, got %v", err)
+					}
+					if err := ds.SendDevice(device); err != nil {
+						t.Fatalf("expected no error for SendDevice, got %v", err)
+					}
 					called = true
 					got = req
 					return StatusWithCode(StatusCodeOk, "")
@@ -1300,7 +1344,7 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				srv := newTestServer(t, true)
 				mockInvokeGateFn(t, srv, EndpointGetDevice, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
-				srv.getDeviceHandlers[11] = func(HandlerContext, GetDeviceRequest, Stream[st2138.DeviceComponent]) StatusResult {
+				srv.getDeviceHandlers[11] = func(HandlerContext, GetDeviceRequest, DeviceStream) StatusResult {
 					t.Error("handler must not be called for an invalid request")
 					return StatusWithCode(StatusCodeOk, "")
 				}
@@ -1317,7 +1361,7 @@ func TestServer_InvokeGetDeviceHandler(t *testing.T) {
 	t.Run("AuthorizationCheckedBeforeValidation", func(t *testing.T) {
 		srv := newTestServer(t, true)
 		mockInvokeGateFn(t, srv, EndpointGetDevice, false, HandlerContext{}, StatusWithCode(StatusCodePermissionDenied, "denied"))
-		srv.getDeviceHandlers[11] = func(HandlerContext, GetDeviceRequest, Stream[st2138.DeviceComponent]) StatusResult {
+		srv.getDeviceHandlers[11] = func(HandlerContext, GetDeviceRequest, DeviceStream) StatusResult {
 			t.Error("handler must not be called when authorization fails")
 			return StatusWithCode(StatusCodeOk, "")
 		}
@@ -1387,7 +1431,7 @@ func TestServer_InvokeGetValueHandler(t *testing.T) {
 		mockInvokeGateFn(t, srv, EndpointGetValue, false, knownCtx, StatusWithCode(StatusCodeOk, ""))
 
 		paramCalled := 0
-		srv.getComponentHandlers[7] = func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+		srv.getComponentHandlers[7] = func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 			paramCalled++
 			if req.Slot != 7 || req.Fqoid != "test/param" || req.Kind != st2138.ComponentKindParam {
 				t.Errorf("unexpected args slot=%d fqoid=%q kind=%v", req.Slot, req.Fqoid, req.Kind)
@@ -1399,7 +1443,7 @@ func TestServer_InvokeGetValueHandler(t *testing.T) {
 			if err != nil {
 				t.Fatalf("expected no error for builder with valid value, got %v", err)
 			}
-			return Reply(st2138.ComponentResponseParam(req.Fqoid, &p))
+			return &st2138.ParamComponent{Oid: req.Fqoid, Param: p}, StatusWithCode(StatusCodeOk, "")
 		}
 
 		actual, status := srv.InvokeGetValueHandler(validTestTransportContext(nil), GetValueRequest{Slot: 7, Fqoid: "test/param"})
@@ -1435,9 +1479,9 @@ func TestServer_InvokeGetValueHandler(t *testing.T) {
 			}
 			return Reply(st2138.Value{Proto: p.Proto.GetValue()})
 		}
-		srv.getComponentHandlers[7] = func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+		srv.getComponentHandlers[7] = func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 			t.Error("GetComponent handler must not be called when a GetValue handler is registered")
-			return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "should not happen")
+			return nil, StatusWithCode(StatusCodeInternal, "should not happen")
 		}
 
 		actual, status := srv.InvokeGetValueHandler(validTestTransportContext(nil), GetValueRequest{Slot: 7, Fqoid: "test/param"})
@@ -1459,8 +1503,8 @@ func TestServer_InvokeGetValueHandler(t *testing.T) {
 		srv := newTestServer(t, true)
 		mockInvokeGateFn(t, srv, EndpointGetValue, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
 
-		srv.getComponentHandlers[7] = func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
-			return st2138.ComponentResponse{}, StatusWithCode(StatusCodeNotFound, "param not found: test/param")
+		srv.getComponentHandlers[7] = func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
+			return nil, StatusWithCode(StatusCodeNotFound, "param not found: test/param")
 		}
 
 		_, status := srv.InvokeGetValueHandler(validTestTransportContext(nil), GetValueRequest{Slot: 7, Fqoid: "test/param"})
@@ -1476,13 +1520,28 @@ func TestServer_InvokeGetValueHandler(t *testing.T) {
 		srv := newTestServer(t, true)
 		mockInvokeGateFn(t, srv, EndpointGetValue, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
 
-		srv.getComponentHandlers[7] = func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
-			return st2138.ComponentResponse{}, StatusWithCode(StatusCodeOk, "")
+		srv.getComponentHandlers[7] = func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
+			return nil, StatusWithCode(StatusCodeOk, "")
 		}
 
 		_, status := srv.InvokeGetValueHandler(validTestTransportContext(nil), GetValueRequest{Slot: 7, Fqoid: "test/param"})
 		if status.Code != StatusCodeInternal {
 			t.Errorf("expected Internal for nil derived param, got %v", status.Code)
+		}
+	})
+
+	// GetValue rejects a non-ParamComponent response as an Internal error.
+	t.Run("InternalWhenDerivedComponentIsNotParam", func(t *testing.T) {
+		srv := newTestServer(t, true)
+		mockInvokeGateFn(t, srv, EndpointGetValue, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
+
+		srv.getComponentHandlers[7] = func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
+			return Reply(st2138.CommandComponent{Oid: req.Fqoid, Command: st2138.Param{Proto: &protos.Param{}}})
+		}
+
+		_, status := srv.InvokeGetValueHandler(validTestTransportContext(nil), GetValueRequest{Slot: 7, Fqoid: "test/param"})
+		if status.Code != StatusCodeInternal {
+			t.Errorf("expected Internal for non-param derived component, got %v", status.Code)
 		}
 	})
 
@@ -1610,9 +1669,9 @@ func TestServer_InvokeGetComponentHandler(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected no error for builder with valid value, got %v", err)
 		}
-		expected := st2138.ComponentResponseParam("test/param", &param)
+		expected := st2138.ParamComponent{Oid: "test/param", Param: param}
 		handlerCalled := 0
-		srv.getComponentHandlers[22] = func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+		srv.getComponentHandlers[22] = func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 			handlerCalled++
 			if req.Slot != 22 {
 				t.Errorf("expected slot 22, got %d", req.Slot)
@@ -1634,7 +1693,7 @@ func TestServer_InvokeGetComponentHandler(t *testing.T) {
 		if status.IsError() {
 			t.Errorf("expected OK status, got %v", status)
 		}
-		if !proto.Equal(actual.Proto, expected.Proto) {
+		if !proto.Equal(actual.Proto, st2138.ComponentResponseOf(expected).Proto) {
 			t.Errorf("expected value %v, got %v", expected, actual)
 		}
 	})
@@ -1644,9 +1703,9 @@ func TestServer_InvokeGetComponentHandler(t *testing.T) {
 		knownCtx := HandlerContext{Token: &jwt.Token{Raw: "known"}}
 		mockInvokeGateFn(t, srv, EndpointGetComponent, false, knownCtx, StatusWithCode(StatusCodeOk, ""))
 
-		expected := st2138.ComponentResponseLanguagePack("en", "catena", map[string]string{"word": "hello"})
+		expected := st2138.LanguagePackComponent{Language: "en", Pack: &protos.LanguagePack{Name: "catena", Words: map[string]string{"word": "hello"}}}
 		handlerCalled := 0
-		srv.getComponentHandlers[22] = func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+		srv.getComponentHandlers[22] = func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 			handlerCalled++
 			if req.Slot != 22 {
 				t.Errorf("expected slot 22, got %d", req.Slot)
@@ -1668,8 +1727,95 @@ func TestServer_InvokeGetComponentHandler(t *testing.T) {
 		if status.IsError() {
 			t.Errorf("expected OK status, got %v", status)
 		}
-		if !proto.Equal(actual.Proto, expected.Proto) {
+		if !proto.Equal(actual.Proto, st2138.ComponentResponseOf(expected).Proto) {
 			t.Errorf("expected value %v, got %v", expected, actual)
+		}
+	})
+
+	// An OK response should always return a component.
+	t.Run("InternalWhenOkWithNilComponent", func(t *testing.T) {
+		srv := newTestServer(t, true)
+		mockInvokeGateFn(t, srv, EndpointGetComponent, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
+
+		srv.getComponentHandlers[22] = func(HandlerContext, GetComponentRequest) (st2138.Component, StatusResult) {
+			return nil, StatusWithCode(StatusCodeOk, "")
+		}
+
+		actual, status := srv.InvokeGetComponentHandler(validTestTransportContext(nil), GetComponentRequest{Slot: 22, Fqoid: "test/param", Kind: st2138.ComponentKindParam})
+		if status.Code != StatusCodeInternal {
+			t.Errorf("expected Internal, got %v", status.Code)
+		}
+		if actual.Proto != nil {
+			t.Errorf("expected empty response, got %v", actual)
+		}
+	})
+
+	// A nil internal proto is an error.
+	t.Run("InternalWhenComponentProtoIsNil", func(t *testing.T) {
+		srv := newTestServer(t, true)
+		mockInvokeGateFn(t, srv, EndpointGetComponent, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
+
+		srv.getComponentHandlers[22] = func(HandlerContext, GetComponentRequest) (st2138.Component, StatusResult) {
+			return Reply(st2138.ParamComponent{Param: st2138.Param{Proto: nil}})
+		}
+
+		actual, status := srv.InvokeGetComponentHandler(validTestTransportContext(nil), GetComponentRequest{Slot: 22, Fqoid: "test/param", Kind: st2138.ComponentKindParam})
+		if status.Code != StatusCodeInternal {
+			t.Errorf("expected Internal, got %v", status.Code)
+		}
+		if actual.Proto != nil {
+			t.Errorf("expected empty response, got %v", actual)
+		}
+	})
+
+	// typed-nil pointers should be treated as nil components and return empty ComponentResponse chunks.
+	t.Run("InternalWhenComponentPointerIsTypedNil", func(t *testing.T) {
+		srv := newTestServer(t, true)
+		mockInvokeGateFn(t, srv, EndpointGetComponent, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
+
+		srv.getComponentHandlers[22] = func(HandlerContext, GetComponentRequest) (st2138.Component, StatusResult) {
+			return (*st2138.ParamComponent)(nil), StatusWithCode(StatusCodeOk, "")
+		}
+
+		actual, status := srv.InvokeGetComponentHandler(validTestTransportContext(nil), GetComponentRequest{Slot: 22, Fqoid: "test/param", Kind: st2138.ComponentKindParam})
+		if status.Code != StatusCodeInternal {
+			t.Errorf("expected Internal, got %v", status.Code)
+		}
+		if actual.Proto != nil {
+			t.Errorf("expected empty response, got %v", actual)
+		}
+	})
+
+	// The returned component must match the requested kind.
+	t.Run("InternalWhenKindMismatches", func(t *testing.T) {
+		srv := newTestServer(t, true)
+		mockInvokeGateFn(t, srv, EndpointGetComponent, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
+
+		srv.getComponentHandlers[22] = func(HandlerContext, GetComponentRequest) (st2138.Component, StatusResult) {
+			return Reply(st2138.MenuComponent{Oid: "status/main", Menu: st2138.Menu{Proto: &protos.Menu{}}})
+		}
+
+		actual, status := srv.InvokeGetComponentHandler(validTestTransportContext(nil), GetComponentRequest{Slot: 22, Fqoid: "test/param", Kind: st2138.ComponentKindParam})
+		if status.Code != StatusCodeInternal {
+			t.Errorf("expected Internal, got %v", status.Code)
+		}
+		if actual.Proto != nil {
+			t.Errorf("expected empty response, got %v", actual)
+		}
+	})
+
+	// Handler errors take precedence over the kind mismatch or nil components.
+	t.Run("HandlerErrorIsPassedThrough", func(t *testing.T) {
+		srv := newTestServer(t, true)
+		mockInvokeGateFn(t, srv, EndpointGetComponent, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
+
+		srv.getComponentHandlers[22] = func(HandlerContext, GetComponentRequest) (st2138.Component, StatusResult) {
+			return st2138.MenuComponent{Oid: "status/main", Menu: st2138.Menu{Proto: &protos.Menu{}}}, StatusWithCode(StatusCodeNotFound, "component not found")
+		}
+
+		_, status := srv.InvokeGetComponentHandler(validTestTransportContext(nil), GetComponentRequest{Slot: 22, Fqoid: "test/param", Kind: st2138.ComponentKindParam})
+		if status.Code != StatusCodeNotFound {
+			t.Errorf("expected NotFound, got %v", status.Code)
 		}
 	})
 
@@ -1679,9 +1825,9 @@ func TestServer_InvokeGetComponentHandler(t *testing.T) {
 			mockInvokeGateFn(t, srv, EndpointGetComponent, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
 
 			handlerCalled := 0
-			srv.getComponentHandlers[22] = func(HandlerContext, GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+			srv.getComponentHandlers[22] = func(HandlerContext, GetComponentRequest) (st2138.Component, StatusResult) {
 				handlerCalled++
-				return st2138.ComponentResponse{}, StatusWithCode(StatusCodeOk, "")
+				return nil, StatusWithCode(StatusCodeOk, "")
 			}
 
 			actual, status := srv.InvokeGetComponentHandler(validTestTransportContext(nil), GetComponentRequest{Slot: 22, Fqoid: "test/param", Kind: kind})
@@ -2352,7 +2498,7 @@ func TestServer_InvokeParamInfoHandler(t *testing.T) {
 		mockInvokeGateFn(t, srv, EndpointParamInfo, false, knownCtx, StatusWithCode(StatusCodeOk, ""))
 
 		paramCalled := 0
-		srv.getComponentHandlers[4] = func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+		srv.getComponentHandlers[4] = func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 			paramCalled++
 			if req.Slot != 4 || req.Fqoid != "volume" || req.Kind != st2138.ComponentKindParam {
 				t.Errorf("unexpected args slot=%d fqoid=%q kind=%v", req.Slot, req.Fqoid, req.Kind)
@@ -2364,7 +2510,7 @@ func TestServer_InvokeParamInfoHandler(t *testing.T) {
 			if err != nil {
 				t.Fatalf("expected no error for builder with valid value, got %v", err)
 			}
-			return Reply(st2138.ComponentResponseParam(req.Fqoid, &volume))
+			return Reply(st2138.ParamComponent{Oid: req.Fqoid, Param: volume})
 		}
 
 		stream := &sliceStream[st2138.ParamInfo]{}
@@ -2397,7 +2543,7 @@ func TestServer_InvokeParamInfoHandler(t *testing.T) {
 		srv := newTestServer(t, true)
 		mockInvokeGateFn(t, srv, EndpointParamInfo, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
 
-		srv.getComponentHandlers[4] = func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+		srv.getComponentHandlers[4] = func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 			if req.Kind != st2138.ComponentKindParam || req.Fqoid != "cfg" {
 				t.Errorf("unexpected args fqoid=%q kind=%v", req.Fqoid, req.Kind)
 			}
@@ -2408,7 +2554,7 @@ func TestServer_InvokeParamInfoHandler(t *testing.T) {
 			if err != nil {
 				t.Fatalf("expected no error for builder with valid value, got %v", err)
 			}
-			return Reply(st2138.ComponentResponseParam(req.Fqoid, &p))
+			return Reply(st2138.ParamComponent{Oid: req.Fqoid, Param: p})
 		}
 
 		stream := &sliceStream[st2138.ParamInfo]{}
@@ -2444,9 +2590,9 @@ func TestServer_InvokeParamInfoHandler(t *testing.T) {
 			}
 			return StatusWithCode(StatusCodeOk, "")
 		}
-		srv.getComponentHandlers[4] = func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+		srv.getComponentHandlers[4] = func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 			t.Error("GetComponent handler must not be called when a ParamInfo handler is registered")
-			return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "should not happen")
+			return nil, StatusWithCode(StatusCodeInternal, "should not happen")
 		}
 
 		stream := &sliceStream[st2138.ParamInfo]{}
@@ -2465,9 +2611,9 @@ func TestServer_InvokeParamInfoHandler(t *testing.T) {
 		srv := newTestServer(t, true)
 		mockInvokeGateFn(t, srv, EndpointParamInfo, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
 
-		srv.getComponentHandlers[4] = func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+		srv.getComponentHandlers[4] = func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 			t.Error("GetComponent handler must not be called for the whole-tree request")
-			return st2138.ComponentResponse{}, StatusWithCode(StatusCodeInternal, "should not happen")
+			return nil, StatusWithCode(StatusCodeInternal, "should not happen")
 		}
 
 		stream := &sliceStream[st2138.ParamInfo]{}
@@ -2483,8 +2629,8 @@ func TestServer_InvokeParamInfoHandler(t *testing.T) {
 		srv := newTestServer(t, true)
 		mockInvokeGateFn(t, srv, EndpointParamInfo, false, HandlerContext{}, StatusWithCode(StatusCodeOk, ""))
 
-		srv.getComponentHandlers[4] = func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
-			return st2138.ComponentResponse{}, StatusWithCode(StatusCodeNotFound, "param not found: volume")
+		srv.getComponentHandlers[4] = func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
+			return nil, StatusWithCode(StatusCodeNotFound, "param not found: volume")
 		}
 
 		stream := &sliceStream[st2138.ParamInfo]{}
@@ -2536,7 +2682,7 @@ func TestServer_InvokeEndpointsRouteThroughGate(t *testing.T) {
 		{
 			endpoint: EndpointGetDevice,
 			invoke: func(srv *server, handlerCalled *bool) StatusResult {
-				srv.RegisterGetDeviceHandler(0, func(HandlerContext, GetDeviceRequest, Stream[st2138.DeviceComponent]) StatusResult {
+				srv.RegisterGetDeviceHandler(0, func(HandlerContext, GetDeviceRequest, DeviceStream) StatusResult {
 					*handlerCalled = true
 					return StatusWithCode(StatusCodeOk, "")
 				})
@@ -2567,9 +2713,9 @@ func TestServer_InvokeEndpointsRouteThroughGate(t *testing.T) {
 		{
 			endpoint: EndpointGetComponent,
 			invoke: func(srv *server, handlerCalled *bool) StatusResult {
-				srv.RegisterGetComponentHandler(0, func(HandlerContext, GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+				srv.RegisterGetComponentHandler(0, func(HandlerContext, GetComponentRequest) (st2138.Component, StatusResult) {
 					*handlerCalled = true
-					return Reply(st2138.ComponentResponse{})
+					return Reply(st2138.ParamComponent{})
 				})
 				_, status := srv.InvokeGetComponentHandler(invalidContext, GetComponentRequest{Slot: 0, Fqoid: "test/param", Kind: st2138.ComponentKindParam})
 				return status
@@ -2959,8 +3105,15 @@ func TestServer_AuthzDisabledAllowsRequestsWithoutToken(t *testing.T) {
 			endpoint:          EndpointGetDevice,
 			expectHandlerCall: true,
 			invoke: func(srv *server, handlerCalled *bool) StatusResult {
-				srv.RegisterGetDeviceHandler(0, func(ctx HandlerContext, req GetDeviceRequest, stream Stream[st2138.DeviceComponent]) StatusResult {
+				srv.RegisterGetDeviceHandler(0, func(ctx HandlerContext, req GetDeviceRequest, stream DeviceStream) StatusResult {
 					*handlerCalled = true
+					d, err := st2138.NewDevice(0).Build()
+					if err != nil {
+						return StatusError(err)
+					}
+					if err := stream.SendDevice(d); err != nil {
+						return StatusError(err)
+					}
 					return StatusWithCode(StatusCodeOk, "")
 				})
 				return srv.InvokeGetDeviceHandler(TransportContext{}, GetDeviceRequest{Slot: 0}, &sliceStream[st2138.DeviceComponent]{})
@@ -2993,9 +3146,13 @@ func TestServer_AuthzDisabledAllowsRequestsWithoutToken(t *testing.T) {
 			endpoint:          EndpointGetComponent,
 			expectHandlerCall: true,
 			invoke: func(srv *server, handlerCalled *bool) StatusResult {
-				srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.ComponentResponse, StatusResult) {
+				srv.RegisterGetComponentHandler(0, func(ctx HandlerContext, req GetComponentRequest) (st2138.Component, StatusResult) {
 					*handlerCalled = true
-					return Reply(st2138.ComponentResponse{})
+					proto, err := st2138.NewParamInt32(1).Build()
+					if err != nil {
+						return ReplyError[st2138.Component](StatusCodeInternal, err.Error())
+					}
+					return Reply(st2138.ParamComponent{Param: st2138.Param{Proto: proto.Proto}})
 				})
 				_, status := srv.InvokeGetComponentHandler(TransportContext{}, GetComponentRequest{Slot: 0, Fqoid: "test/param", Kind: st2138.ComponentKindParam})
 				return status

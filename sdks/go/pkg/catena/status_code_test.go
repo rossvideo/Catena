@@ -226,13 +226,18 @@ func TestStatusCode_Values(t *testing.T) {
 	}
 }
 
-// TestResponseType_Constraint verifies the generic constraint works
-func TestResponseType_Constraint(t *testing.T) {
+// TestReply_AllTypes verifies the generic Reply function compiles with all types
+func TestReply_AllTypes(t *testing.T) {
 	// These should all compile and work
 	var _ func(st2138.Value) (st2138.Value, StatusResult) = Reply[st2138.Value]
 	var _ func(st2138.Device) (st2138.Device, StatusResult) = Reply[st2138.Device]
 	var _ func(st2138.Asset) (st2138.Asset, StatusResult) = Reply[st2138.Asset]
-	var _ func(st2138.ComponentResponse) (st2138.ComponentResponse, StatusResult) = Reply[st2138.ComponentResponse]
+	var _ func(st2138.Component) (st2138.Component, StatusResult) = Reply[st2138.Component]
+	var _ func(st2138.ParamComponent) (st2138.ParamComponent, StatusResult) = Reply[st2138.ParamComponent]
+	var _ func(st2138.ConstraintComponent) (st2138.ConstraintComponent, StatusResult) = Reply[st2138.ConstraintComponent]
+	var _ func(st2138.MenuComponent) (st2138.MenuComponent, StatusResult) = Reply[st2138.MenuComponent]
+	var _ func(st2138.CommandComponent) (st2138.CommandComponent, StatusResult) = Reply[st2138.CommandComponent]
+	var _ func(st2138.LanguagePackComponent) (st2138.LanguagePackComponent, StatusResult) = Reply[st2138.LanguagePackComponent]
 }
 
 func TestReplyError_AllStatusCodes(t *testing.T) {
