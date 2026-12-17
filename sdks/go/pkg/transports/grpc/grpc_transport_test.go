@@ -1881,6 +1881,7 @@ func TestTransport_Connect_TokenExpired(t *testing.T) {
 			InsecureSkipSignatureValidation: true,
 			Issuer:                          "test",
 			Audience:                        []string{"test"},
+			AudienceMatch:                   config.AudienceMatchAll,
 		},
 	})
 	if err != nil {

@@ -3541,6 +3541,7 @@ func TestServer_RegisterTransportConnection_TokenExpiry(t *testing.T) {
 			JwtOptions: JwtValidationOptions{
 				Issuer:                          testIssuer,
 				Audience:                        []string{testAudience},
+				AudienceMatch:                   AudienceMatchAll,
 				InsecureSkipSignatureValidation: true,
 				Leeway:                          leeway,
 			},

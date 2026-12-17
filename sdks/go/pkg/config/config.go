@@ -237,8 +237,6 @@ func (o JwtValidationOptions) Validate() error {
 		errs = append(errs, errors.New("jwt audience must not contain an empty value: check JwtOptions.Audience (--jwt-audience)"))
 	}
 	switch o.AudienceMatch {
-	case "":
-		o.AudienceMatch = AudienceMatchAll
 	case AudienceMatchAny, AudienceMatchAll:
 	default:
 		errs = append(errs, fmt.Errorf("jwt audience match %q is not valid (valid: %s, %s)", o.AudienceMatch, AudienceMatchAny, AudienceMatchAll))

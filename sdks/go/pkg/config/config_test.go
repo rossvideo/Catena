@@ -302,11 +302,13 @@ func TestJwtValidationOptions_ResolvedAllowedAlgs(t *testing.T) {
 
 func TestJwtValidationOptions_Validate(t *testing.T) {
 	valid := JwtValidationOptions{
-		Issuer:   "https://issuer.example",
-		Audience: []string{"catena-api"},
+		Issuer:        "https://issuer.example",
+		Audience:      []string{"catena-api"},
+		AudienceMatch: AudienceMatchAll,
 	}
 
 	t.Run("valid", func(t *testing.T) {
+
 		if err := valid.Validate(); err != nil {
 			t.Fatalf("Validate() error = %v", err)
 		}
