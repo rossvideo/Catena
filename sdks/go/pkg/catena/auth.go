@@ -378,12 +378,10 @@ var requiredOneOf = [][]string{
 }
 
 // stringClaims are the claims the jwt library cannot validate. When one is
-// present it must be a string and non-empty, except scope. An empty scope is
-// a valid token that grants no access.
+// present it must be a string and non-empty.
 var stringClaims = []string{
 	"sub",
 	"jti",
-	"scope",
 	"azp",
 	"client_id",
 	"sid", // optional claim
@@ -482,9 +480,13 @@ func enforceRequiredClaims(token *jwt.Token) error {
 		if !isString {
 			return fmt.Errorf("invalid claim %s: expected string", claim)
 		}
-		if value == "" && claim != "scope" {
+		if value == "" {
 			return fmt.Errorf("invalid claim %s: empty", claim)
 		}
+	}
+	// scope is a required string claim, but, unlike the others, it can be empty.
+	if _, isString := claims["scope"].(string); !isString {
+		return fmt.Errorf("invalid claim scope: expected string")
 	}
 	// TODO: The jwt library currently has an overflow hole in the claims validation,
 	// this is a temporary fix to prevent overflows. Remove this once the library is fixed.
