@@ -440,13 +440,15 @@ func extractTokenScopes(token *jwt.Token) (map[string]struct{}, map[string]struc
 		return readScopes, writeScopes
 	}
 
-	scopeClaim, ok := claims["scope"]
-	if !ok {
-		return readScopes, writeScopes
+	scopeNames := []string{}
+	if scopeClaim, ok := claims["scope"].(string); ok {
+		scopeNames = strings.Fields(scopeClaim)
+	} else {
+		// Okta and Microsoft Entra ID put delegated permissions in "scp" instead of "scope".
+		scopeNames = providerScopeNames(claims["scp"])
 	}
 
-	scopeString, _ := scopeClaim.(string)
-	for scopeName := range strings.FieldsSeq(scopeString) {
+	for _, scopeName := range scopeNames {
 		if strings.HasSuffix(scopeName, ":w") {
 			scopeName = strings.TrimSuffix(scopeName, ":w")
 			writeScopes[scopeName] = struct{}{}
@@ -455,4 +457,25 @@ func extractTokenScopes(token *jwt.Token) (map[string]struct{}, map[string]struc
 	}
 
 	return readScopes, writeScopes
+}
+
+// providerScopeNames accepts the encodings used for the "scp" claim: a space-separated string
+// (Entra ID) or an array of strings (Okta).
+func providerScopeNames(claim any) []string {
+	switch value := claim.(type) {
+	case string:
+		return strings.Fields(value)
+	case []string:
+		return value
+	case []any:
+		names := make([]string, 0, len(value))
+		for _, item := range value {
+			if name, ok := item.(string); ok {
+				names = append(names, name)
+			}
+		}
+		return names
+	default:
+		return nil
+	}
 }

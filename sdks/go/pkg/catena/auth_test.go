@@ -1199,3 +1199,39 @@ func TestExtractTokenScopes_SplitsReadAndWriteScopes(t *testing.T) {
 		t.Errorf("expected suffixed write scope to be normalized out of write scopes, got %v", writeScopes)
 	}
 }
+
+func TestExtractTokenScopes_ScpString(t *testing.T) {
+	token := &jwt.Token{Claims: jwt.MapClaims{"scp": "st2138:mon st2138:cfg:w"}}
+	readScopes, writeScopes := extractTokenScopes(token)
+	if _, ok := readScopes[st2138.ScopeMon]; !ok {
+		t.Errorf("expected read scopes to include %q, got %v", st2138.ScopeMon, readScopes)
+	}
+	if _, ok := readScopes[st2138.ScopeCfg]; !ok {
+		t.Errorf("expected read scopes to include %q, got %v", st2138.ScopeCfg, readScopes)
+	}
+	if _, ok := writeScopes[st2138.ScopeCfg]; !ok {
+		t.Errorf("expected write scopes to include %q, got %v", st2138.ScopeCfg, writeScopes)
+	}
+}
+
+func TestExtractTokenScopes_ScpArray(t *testing.T) {
+	token := &jwt.Token{Claims: jwt.MapClaims{"scp": []any{"st2138:op", "st2138:adm:w"}}}
+	readScopes, writeScopes := extractTokenScopes(token)
+	if _, ok := readScopes[st2138.ScopeOp]; !ok {
+		t.Errorf("expected read scopes to include %q, got %v", st2138.ScopeOp, readScopes)
+	}
+	if _, ok := writeScopes[st2138.ScopeAdm]; !ok {
+		t.Errorf("expected write scopes to include %q, got %v", st2138.ScopeAdm, writeScopes)
+	}
+}
+
+func TestExtractTokenScopes_ScopeStringTakesPrecedence(t *testing.T) {
+	token := &jwt.Token{Claims: jwt.MapClaims{"scope": "st2138:mon", "scp": "st2138:op"}}
+	readScopes, _ := extractTokenScopes(token)
+	if _, ok := readScopes[st2138.ScopeMon]; !ok {
+		t.Errorf("expected scope claim to win, got %v", readScopes)
+	}
+	if _, ok := readScopes[st2138.ScopeOp]; ok {
+		t.Errorf("expected scp to be ignored when scope is present, got %v", readScopes)
+	}
+}
