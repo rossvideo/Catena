@@ -174,7 +174,7 @@ type ServerOptions struct {
 // JwtValidationOptions controls optional claim validation and HTTP behavior.
 type JwtValidationOptions struct {
 	// AllowedAlgs specifies which signing algorithms are allowed. If empty, defaults to ES256.
-	AllowedAlgs []string
+	AllowedAlgs []string `env:"JWT_ALLOWED_ALGS" flag:"jwt-allowed-algs"`
 	// Audience used to validate the "aud" claim. Optional.
 	Audience string `env:"JWT_AUDIENCE" flag:"jwt-audience"`
 	// Issuer used to validate the "iss" claim and discover the JWKS endpoint if InsecureSkipSignatureValidation is false.

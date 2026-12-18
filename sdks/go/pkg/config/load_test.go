@@ -353,6 +353,7 @@ func TestOptionMappings(t *testing.T) {
 		{"REST_MAX_HEADER_BYTES", "rest-max-header-bytes", "65536", 65536, func(o RuntimeOptions) any { return o.Rest.MaxHeaderBytes }},
 		{"REST_MAX_BODY_BYTES", "rest-max-body-bytes", "4096", 4096, func(o RuntimeOptions) any { return o.Rest.MaxBodyBytes }},
 		{"REST_MAX_ASSET_BODY_BYTES", "rest-max-asset-body-bytes", "8192", 8192, func(o RuntimeOptions) any { return o.Rest.MaxAssetBodyBytes }},
+		{"JWT_ALLOWED_ALGS", "jwt-allowed-algs", "RS256,PS256", []string{"RS256", "PS256"}, func(o RuntimeOptions) any { return o.Server.JwtOptions.AllowedAlgs }},
 		// gRPC transport
 		{"GRPC_PORT", "grpc-port", "7000", 7000, func(o RuntimeOptions) any { return o.Grpc.Port }},
 		{"GRPC_REFLECTION", "grpc-reflection", "true", true, func(o RuntimeOptions) any { return o.Grpc.Reflection }},
