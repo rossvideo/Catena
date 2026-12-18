@@ -207,6 +207,7 @@ func InitOptions(appName string, args []string, initOpts ...InitOption) (Runtime
 		extractDuration("JWT_LEEWAY", "jwt-leeway", "Clock-skew tolerance for JWT exp, nbf, and iat claims, also added to a token's exp for connection expiry", &opts.Server.JwtOptions.Leeway).
 		extractBool("JWT_INSECURE_SKIP_SIGNATURE_VALIDATION", "jwt-insecure-skip-signature-validation", "Whether to skip signature validation and validate claims only (insecure).", &opts.Server.JwtOptions.InsecureSkipSignatureValidation).
 		extractDuration("JWT_STARTUP_RETRY_MAX_ELAPSED", "jwt-startup-retry-max-elapsed", "Maximum elapsed time for retrying JWT JWKS discovery during startup", &opts.Server.JwtOptions.StartupRetryMaxElapsedTime).
+		extractStringSlice("JWT_ALLOWED_ALGS", "jwt-allowed-algs", "Comma-separated JWT signing algorithms to accept (default ES256)", &opts.Server.JwtOptions.AllowedAlgs).
 		// DashBoard connection-props options
 		extractString("DASHBOARD_SERVICE_HOSTNAME", "dashboard-service-hostname", "Advertised hostname/address for DashBoard connection props", &opts.Dashboard.ServiceHostname).
 		extractInt("DASHBOARD_PORT", "dashboard-port", "Port for the DashBoard connection-props HTTP server", &opts.Dashboard.Port).
